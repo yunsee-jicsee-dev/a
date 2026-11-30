@@ -144,24 +144,47 @@ def fade(x, a=0.003, r=0.01):
     return x
 
 
-def ffilt(x, lo=None, hi=None, order=2):
-    """FFT로 거는 간단한 필터 (lo 아래 / hi 위를 깎음)."""
-    n = len(x)
-    nf = n if n < 16384 else 1 << (n - 1).bit_length()  # 길이가 2의 거듭제곱이면 FFT가 빠름
-    X = np.fft.rfft(x, nf)
-    f = np.fft.rfftfreq(nf, 1.0 / SR)
+def _gain(f, lo, hi, order):
     g = np.ones_like(f)
     if hi:
         g /= np.sqrt(1 + (f / hi) ** (2 * order))
     if lo:
         g /= np.sqrt(1 + (lo / np.maximum(f, 1e-3)) ** (2 * order))
-    return np.fft.irfft(X * g, nf)[:n]
+    return g
+
+
+@functools.lru_cache(maxsize=None)
+def _fir(lo, hi, order, taps=4097):
+    """ffilt와 같은 모양의 필터를 짧은 FIR(대칭, 가운데 정렬)로 만든다."""
+    nf = 16384
+    h = np.fft.irfft(_gain(np.fft.rfftfreq(nf, 1.0 / SR), lo, hi, order), nf)
+    return (np.roll(h, taps // 2)[:taps] * np.hanning(taps)).astype(np.float32)
+
+
+def blockconv(x, h, block=1 << 16):
+    """긴 소리 x에 h를 블록 단위로 합성곱 (메모리를 조금만 씀). 길이 len(x)+len(h)-1, float32."""
+    L = len(h)
+    nf = 1 << (block + L - 2).bit_length()
+    H = np.fft.rfft(h, nf)
+    y = np.zeros(len(x) + L - 1, np.float32)
+    for i in range(0, len(x), block):
+        seg = x[i:i + block]
+        out = np.fft.irfft(np.fft.rfft(seg, nf) * H, nf)[: len(seg) + L - 1]
+        y[i:i + len(out)] += out
+    return y
+
+
+def ffilt(x, lo=None, hi=None, order=2):
+    """간단한 필터 (lo 아래 / hi 위를 깎음). 짧은 소리는 FFT 한 번, 긴 소리는 블록 단위."""
+    n = len(x)
+    if n <= 1 << 16:
+        return np.fft.irfft(np.fft.rfft(x) * _gain(np.fft.rfftfreq(n, 1.0 / SR), lo, hi, order), n)
+    h = _fir(lo, hi, order)
+    return blockconv(x, h)[len(h) // 2: len(h) // 2 + n]
 
 
 def fftconv(x, h):
-    n = len(x) + len(h) - 1
-    nf = 1 << (n - 1).bit_length()
-    return np.fft.irfft(np.fft.rfft(x, nf) * np.fft.rfft(h, nf), nf)[: len(x)]
+    return blockconv(x, h)[: len(x)]
 
 
 def reverb(x, decay):
@@ -368,7 +391,7 @@ def place(buf, t, sig, gain=1.0):
 
 
 def sidechain(n, kicks, beat, depth=0.6):
-    sc = np.ones(n)
+    sc = np.ones(n, np.float32)
     L = int(beat * SR)
     e = 1 - depth * np.exp(-np.arange(L) / SR * 9)
     for kt in kicks:
@@ -380,7 +403,8 @@ def sidechain(n, kicks, beat, depth=0.6):
 
 def render(tl):
     N = int((tl.length + 2.5) * SR)
-    drums, bassb, padb, bellb, voc, fx = (np.zeros(N) for _ in range(6))
+    # 곡 길이만큼의 버퍼는 메모리를 많이 먹으니 float32로 (512MB 기기에서도 돌아가게)
+    drums, bassb, padb, bellb, voc, fx = (np.zeros(N, np.float32) for _ in range(6))
     beat, bar, s16 = tl.beat, tl.bar, tl.s16
     kicks = []
     for sec in tl.sections:
@@ -449,12 +473,27 @@ def render(tl):
             place(voc, s["t"] - pre, sig)
             prev, prev_end = s["m"], s["t"] + s["dur"]
 
+    # 다 쓴 버퍼는 바로 버리면서 섞는다 (최대 메모리를 낮게 유지)
     sc = sidechain(N, kicks, beat)
+    mix = drums
+    mix += 0.5 * fx
+    del drums, fx
+    bassb *= sc
+    mix += 0.9 * bassb
+    del bassb
     voc = ffilt(voc, lo=180, hi=7000)
-    vwet = voc + 0.3 * reverb(voc, 1.6) + echo(voc, 0.75 * beat)
-    pwet = padb + 0.4 * reverb(padb, 2.2)
-    bwet = bellb + 0.5 * reverb(bellb, 2.0)
-    mix = drums + 0.9 * bassb * sc + 0.8 * pwet * sc + 0.55 * bwet * (0.5 + 0.5 * sc) + 1.5 * vwet + 0.5 * fx
+    mix += 1.5 * voc
+    mix += 0.45 * reverb(voc, 1.6)
+    mix += 1.5 * echo(voc, 0.75 * beat)
+    del voc
+    padb += 0.4 * reverb(padb, 2.2)
+    padb *= sc
+    mix += 0.8 * padb
+    del padb
+    bellb += 0.5 * reverb(bellb, 2.0)
+    bellb *= 0.5 + 0.5 * sc
+    mix += 0.55 * bellb
+    del bellb, sc
 
     # 브레이크: 소리를 뚝 끊고, 끊기기 직전 소리를 더듬듯 반복한 뒤 "삐—"
     brk = tl.section("break")
@@ -484,22 +523,23 @@ def render(tl):
 def analyze(mix, fps=60, nb=24):
     """화면용: 프레임마다 음량과 24개 주파수 대역 세기 (0~1)."""
     hop, n = SR // fps, 2048
-    pad_ = np.concatenate([np.zeros(n // 2), mix.astype(np.float64), np.zeros(n)])
+    pad_ = np.concatenate([np.zeros(n // 2, np.float32), mix.astype(np.float32), np.zeros(n, np.float32)])
     F = len(mix) // hop
-    S = np.empty((F, n // 2 + 1))
-    win = np.hanning(n)
-    rms = np.empty(F)
-    for a in range(0, F, 512):
-        b = min(F, a + 512)
-        idx = np.arange(a, b)[:, None] * hop + np.arange(n)[None, :]
-        fr = pad_[idx]
-        S[a:b] = np.abs(np.fft.rfft(fr * win, axis=1))
-        rms[a:b] = np.sqrt((fr ** 2).mean(1))
     f = np.fft.rfftfreq(n, 1.0 / SR)
     edges = np.searchsorted(f, np.geomspace(40, 8000, nb + 1))
     for i in range(1, nb + 1):
         edges[i] = max(edges[i], edges[i - 1] + 1)
-    db = 20 * np.log10(np.stack([S[:, a:b].mean(1) for a, b in zip(edges[:-1], edges[1:])], 1) + 1e-6)
+    win = np.hanning(n).astype(np.float32)
+    rms = np.empty(F)
+    mag = np.empty((F, nb))
+    for a in range(0, F, 128):
+        b = min(F, a + 128)
+        idx = np.arange(a, b)[:, None] * hop + np.arange(n)[None, :]
+        fr = pad_[idx]
+        S = np.abs(np.fft.rfft(fr * win, axis=1))
+        mag[a:b] = np.stack([S[:, lo:hi].mean(1) for lo, hi in zip(edges[:-1], edges[1:])], 1)
+        rms[a:b] = np.sqrt((fr.astype(np.float64) ** 2).mean(1))
+    db = 20 * np.log10(mag + 1e-6)
     top = np.percentile(db, 97, axis=0)
     bands = np.clip((db - (top - 36)) / 36, 0, 1)
     for i in range(1, F):
@@ -1086,7 +1126,7 @@ def main():
     ap.add_argument("--256", dest="c256", action="store_true", help="256색 모드")
     args = ap.parse_args()
 
-    print("곡을 합성하는 중입니다... (몇 초 걸려요)", flush=True)
+    print("곡을 합성하는 중입니다... (작은 기기에서는 1분 넘게 걸릴 수 있어요)", flush=True)
     t_build = time.time()
     tl, mix, scene = build()
     print("완료 (%.1f초)" % (time.time() - t_build), flush=True)
