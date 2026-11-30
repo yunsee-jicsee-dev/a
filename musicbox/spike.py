@@ -1,11 +1,21 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""경계곡 뮤직박스 — 맛보기 한 곡 「신호 대기」
+"""경계곡 뮤직박스 — 맛보기 한 곡 「신호 대기 / 信号待機」
 
-실행:   python3 spike.py            (Python 3.8 이상 + numpy:  pip install numpy)
+실행:   python3 spike.py            (Python 3.8 이상 + numpy)
 종료:   q 또는 Ctrl+C
 
+노래는 일본어입니다. 1절은 합성 목소리가, 브레이크의 "삐—" 뒤 후렴부터는
+UTAU 기본 음원 '데포코'가 부릅니다. 화면 가사는 기본이 한국어 번역입니다.
+
+데포코 음원(Defoko 폴더나 Defoko.zip)은 이 파일과 같은 폴더, 지금 폴더,
+홈 폴더 순서로 찾습니다. 다른 곳에 있으면 --voice 로 알려 주세요.
+음원을 못 찾으면 끝까지 합성 목소리로 부릅니다.
+(데포코 음원 자체는 재배포가 제한되어 있어 저장소에 넣지 않습니다.)
+
 옵션:
+  --lang ko|ja     화면 가사: ko = 한국어 번역(기본), ja = 일본어 원문
+  --voice 경로     데포코 음원 폴더 또는 zip 파일
   --wav 파일.wav   소리만 WAV 파일로 저장하고 끝냅니다
   --mute           소리 없이 화면만 봅니다
   --offset 120     소리와 화면이 어긋나면 화면을 120ms 늦춥니다 (음수면 당김)
@@ -23,9 +33,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import struct
 import time
 import unicodedata
 import wave
+import zipfile
 
 try:
     import numpy as np
@@ -36,11 +48,13 @@ SR = 44100
 RNG = np.random.default_rng(20261130)
 
 # ───────────────────────────── 곡 데이터 ─────────────────────────────
-# 마디마다 코드 하나. 가사 한 줄 = 2마디(16분음표 32개), 음표 하나 = 글자 하나.
+# 마디마다 코드 하나. 가사 한 줄 = 2마디(16분음표 32개), 음표 하나 = 가나 한 박(모라).
 SONG = {
-    "title": "신호 대기",
+    "title": {"ko": "신호 대기", "ja": "信号待機"},
     "bpm": 132,
     "accent": (90, 240, 160),
+    "vocal_transpose": -12,  # 데포코가 자연스럽게 부르는 음역으로 한 옥타브 내림
+    "defoko_from": "chorus",  # 이 구간부터 데포코가 부름 (앞은 합성 목소리)
     "form": [
         ("intro", ["Am", "F", "G", "Am"]),
         ("verse", ["F", "G", "Em", "Am", "F", "G", "Am", "Am"]),
@@ -49,19 +63,42 @@ SONG = {
         ("chorus", ["F", "G", "Am", "Bb", "F", "G", "Am", "Am"]),
         ("outro", ["F", "G", "Am", "Am"]),
     ],
-    # (구간, 구간 안의 마디 위치, 가사, 멜로디 "음:16분음표길이", r = 쉼표)
+    # (구간, 구간 안의 마디 위치, 부르는 가나(박마다 띄어 씀), 멜로디 "음:16분음표길이" (r = 쉼표),
+    #  일본어 가사, 한국어 번역)
     "lines": [
-        ("verse", 0, "끊긴 전화가 울려요", "r:2 E5:2 E5:2 D5:2 C5:2 D5:2 E5:4 G5:2 E5:8"),
-        ("verse", 2, "받으면 아무도 없죠", "r:2 D5:2 D5:2 C5:2 B4:2 C5:2 D5:2 E5:4 A4:8"),
-        ("verse", 4, "수화기 너머 바다 소리", "r:2 E5:2 E5:2 G5:2 A5:2 G5:2 E5:2 D5:2 E5:4 C5:8"),
-        ("verse", 6, "누군가 내 이름을 세요", "r:2 C5:2 D5:2 E5:2 E5:4 D5:2 C5:2 B4:2 C5:4 A4:8"),
-        ("pre", 0, "삐 소리가 나면", "A5:8 G5:2 E5:2 D5:2 E5:2 E5:8"),
-        ("pre", 2, "말씀하세요", "r:4 D5:4 E5:4 G5:4 A5:4 G5:12"),
-        ("chorus", 0, "여기는 아직 신호 대기", "A5:2 A5:2 G5:2 E5:2 G5:4 A5:2 G5:2 E5:4 E5:6"),
-        ("chorus", 2, "아무도 날 찾지 않아요", "E5:2 G5:2 A5:2 A5:4 G5:2 F5:2 F5:2 E5:2 D5:8"),
-        ("chorus", 4, "같은 번호를 누르고", "A5:2 A5:2 G5:2 E5:2 G5:4 A5:2 G5:2 E5:8"),
-        ("chorus", 6, "같은 목소리로 대답해", "A5:2 A5:2 G5:2 E5:2 D5:2 C5:2 D5:4 C5:4 A4:12"),
-        ("outro", 0, "연결이 종료되었습니다", "r:4 E5:2 E5:2 E5:2 E5:2 E5:2 E5:2 E5:2 D5:2 C5:2 A4:16"),
+        ("verse", 0, "き れ た で ん わ が な る",
+         "r:2 E5:2 E5:2 D5:2 C5:2 C5:2 D5:2 E5:2 G5:4 E5:8",
+         "切れた電話が鳴る", "끊긴 전화가 울려요"),
+        ("verse", 2, "で て も だ れ も い な い",
+         "r:2 D5:2 D5:2 C5:2 B4:2 C5:2 D5:2 E5:4 D5:2 A4:8",
+         "出ても誰もいない", "받아도 아무도 없죠"),
+        ("verse", 4, "じゅ わ き の む こ う わ う み",
+         "r:2 E5:2 E5:2 G5:2 A5:2 G5:2 E5:2 D5:2 E5:2 C5:2 C5:8",
+         "受話器の向こうは海", "수화기 너머는 바다"),
+        ("verse", 6, "だ れ か が な ま え を か ぞ え る",
+         "C5:2 D5:2 E5:2 E5:2 D5:2 C5:2 B4:2 C5:2 C5:2 D5:2 C5:2 A4:8",
+         "誰かが名前を数える", "누군가 이름을 세고 있어요"),
+        ("pre", 0, "ぴ と い う お と の あ と に",
+         "A5:8 G5:2 E5:2 D5:2 E5:2 E5:2 D5:2 E5:2 G5:2 E5:6",
+         "ピーという音の後に", "삐 소리가 난 뒤에"),
+        ("pre", 2, "お は な し く だ さ い",
+         "r:4 D5:2 D5:2 E5:2 G5:2 A5:2 G5:2 A5:4 G5:12",
+         "お話しください", "말씀하세요"),
+        ("chorus", 0, "こ こ わ ま だ し ん ご た い き",
+         "A5:2 A5:2 G5:2 E5:2 G5:2 A5:2 A5:2 G5:4 E5:2 E5:2 E5:6",
+         "ここはまだ信号待機", "여기는 아직 신호 대기"),
+        ("chorus", 2, "だ れ も わ た し を さ が さ な い",
+         "E5:2 G5:2 A5:2 A5:2 A5:2 G5:2 F5:2 F5:2 E5:2 E5:2 D5:2 D5:6",
+         "誰も私を探さない", "아무도 날 찾지 않아요"),
+        ("chorus", 4, "お な じ ば ん ご を お し て",
+         "A5:2 A5:2 G5:2 E5:2 G5:2 A5:4 G5:2 E5:2 D5:2 E5:6",
+         "同じ番号を押して", "같은 번호를 누르고"),
+        ("chorus", 6, "お な じ こ え で こ た え る",
+         "A5:2 A5:2 G5:2 E5:2 D5:2 C5:2 D5:4 C5:2 C5:2 A4:10",
+         "同じ声で答える", "같은 목소리로 대답해"),
+        ("outro", 0, "せ つ ぞ く を しゅ りょ し ま し た",
+         "r:4 E5:2 E5:2 E5:2 E5:2 E5:2 E5:4 E5:4 D5:2 C5:2 C5:2 A4:16",
+         "接続を終了しました", "연결을 종료했습니다"),
     ],
 }
 
@@ -88,12 +125,23 @@ def hz(m):
     return 440.0 * 2.0 ** ((m - 69) / 12.0)
 
 
-def hangul(ch):
-    """한글 음절이면 (초성, 중성, 종성) 번호, 아니면 None."""
-    c = ord(ch) - 0xAC00
-    if 0 <= c < 11172:
-        return c // 588, (c % 588) // 28, c % 28
-    return None
+_KANA = dict(p.split(":") for p in (
+    "あ:a い:i う:u え:e お:o か:ka き:ki く:ku け:ke こ:ko さ:sa し:shi す:su せ:se そ:so "
+    "た:ta ち:chi つ:tsu て:te と:to な:na に:ni ぬ:nu ね:ne の:no は:ha ひ:hi ふ:fu へ:he ほ:ho "
+    "ま:ma み:mi む:mu め:me も:mo や:ya ゆ:yu よ:yo ら:ra り:ri る:ru れ:re ろ:ro わ:wa を:o ん:n "
+    "が:ga ぎ:gi ぐ:gu げ:ge ご:go ざ:za じ:ji ず:zu ぜ:ze ぞ:zo だ:da ぢ:ji づ:zu で:de ど:do "
+    "ば:ba び:bi ぶ:bu べ:be ぼ:bo ぱ:pa ぴ:pi ぷ:pu ぺ:pe ぽ:po").split())
+
+
+def romaji(k):
+    """가나 한 박 → 로마자 (예: き→ki, しゅ→shu, ん→n)."""
+    if len(k) == 2 and k[1] in "ゃゅょ":
+        base = _KANA[k[0]]
+        base = base[:-1] if base.endswith("i") else base
+        if base in ("sh", "ch", "j"):
+            return base + "auo"["ゃゅょ".index(k[1])]
+        return base + "y" + "auo"["ゃゅょ".index(k[1])]
+    return _KANA[k]
 
 
 class Timeline:
@@ -108,20 +156,26 @@ class Timeline:
             t += len(chords) * self.bar
         self.length = t
         self.lines = []
-        for sec_name, bar_off, text, mel in song["lines"]:
+        order = [s["name"] for s in self.sections]
+        defoko_from = order.index(song.get("defoko_from", order[-1]))
+        tr = song.get("vocal_transpose", 0)
+        for sec_name, bar_off, kana, mel, ja, ko in song["lines"]:
             t0 = self.section(sec_name)["t0"] + bar_off * self.bar
-            chars = [c for c in text if hangul(c)]
+            morae = kana.split()
             notes, pos = [], 0.0
             for tok in mel.split():
                 name, d = tok.split(":")
                 if name != "r":
-                    notes.append((t0 + pos * self.s16, float(d) * self.s16, note(name)))
+                    notes.append((t0 + pos * self.s16, float(d) * self.s16, note(name) + tr))
                 pos += float(d)
-            if len(notes) != len(chars):
-                raise ValueError(f"글자 수({len(chars)})와 음표 수({len(notes)})가 다릅니다: {text}")
-            syls = [{"ch": c, "t": a, "dur": b, "m": m} for c, (a, b, m) in zip(chars, notes)]
-            self.lines.append({"text": text, "sec": sec_name, "t0": syls[0]["t"],
-                               "end": syls[-1]["t"] + syls[-1]["dur"], "syls": syls})
+            if len(notes) != len(morae):
+                raise ValueError(f"가나 수({len(morae)})와 음표 수({len(notes)})가 다릅니다: {ja}")
+            for k in morae:
+                romaji(k)  # 모르는 가나면 여기서 바로 KeyError
+            syls = [{"ch": k, "t": a, "dur": b, "m": m} for k, (a, b, m) in zip(morae, notes)]
+            self.lines.append({"text": {"ja": ja, "ko": ko}, "sec": sec_name, "t0": syls[0]["t"],
+                               "end": syls[-1]["t"] + syls[-1]["dur"], "syls": syls,
+                               "defoko": order.index(sec_name) >= defoko_from})
 
     def section(self, name):
         return next(s for s in self.sections if s["name"] == name)
@@ -312,28 +366,42 @@ VF = {  # 포먼트 주파수, 세기
     "ng": ((260, 1200, 2500), (0.5, 0.1, 0.05)),
     "l": ((380, 1300, 2700), (0.8, 0.3, 0.15)),
 }
-JUNG = ["a", "e", "a", "e", "eo", "e", "eo", "e", "o", "a", "e", "e", "o", "u", "eo", "e", "i", "u", "eu", "i", "i"]
-JUNG_GLIDE = {2: "i", 3: "i", 6: "i", 7: "i", 12: "i", 17: "i", 9: "o", 10: "o", 14: "u", 15: "u", 16: "u", 19: "eu"}
-CHO_FRIC = {9: ("s", 0.07), 10: ("s", 0.08), 12: ("j", 0.045), 13: ("j", 0.035), 14: ("j", 0.06), 18: ("h", 0.05)}
-CHO_PLOS = {0: 0.012, 1: 0.008, 3: 0.012, 4: 0.008, 7: 0.012, 8: 0.008, 15: 0.03, 16: 0.03, 17: 0.03}
-CHO_NASAL = {2: "n", 6: "m", 5: "l"}
-JONG_NASAL = {4: "n", 5: "n", 6: "n", 16: "m", 10: "m", 21: "ng"}
+VOWEL = {"a": "a", "i": "i", "u": "eu", "e": "e", "o": "o", "n": "n"}  # 일본어 う는 입술을 안 내밈 → 'eu'
+FRIC = {"s": ("s", 0.07), "sh": ("s", 0.08), "z": ("j", 0.04), "j": ("j", 0.045), "ch": ("j", 0.05),
+        "ts": ("j", 0.05), "h": ("h", 0.05), "f": ("h", 0.05)}
+PLOS = {"k": 0.025, "g": 0.012, "t": 0.02, "d": 0.012, "p": 0.025, "b": 0.012, "r": 0.006}
+NASAL = {"n": "n", "m": "m"}
+
+
+def kana_spec(k):
+    """가나 한 박 → (자음 소리, 시작 모양, 모음)."""
+    r = romaji(k)
+    if r == "n":
+        return None, None, "n"
+    c, v = r[:-1], r[-1]
+    glide = None
+    if len(c) > 1 and c.endswith("y"):
+        c, glide = c[:-1], "i"
+    elif c == "y":
+        c, glide = "", "i"
+    elif c == "w":
+        c, glide = "", "eu"
+    if c in FRIC:
+        burst = FRIC[c]
+    elif c in PLOS:
+        burst = ("p", PLOS[c])
+    else:
+        burst = None
+    return burst, glide or NASAL.get(c) or ("l" if c == "r" else None), VOWEL[v]
 
 
 def vocal(ch, m, dur, m_prev=None):
-    """글자 하나를 부른다. (소리, 자음이 박자보다 먼저 나오는 시간) 을 돌려준다."""
-    cho, jung, jong = hangul(ch)
-    pre, burst = 0.0, None
-    if cho in CHO_FRIC:
-        kind, bl = CHO_FRIC[cho]
-        pre, burst = bl, (kind, bl)
-    elif cho in CHO_PLOS:
-        pre, burst = CHO_PLOS[cho], ("p", CHO_PLOS[cho])
+    """가나 한 박을 합성 목소리로 부른다. (소리, 자음이 박자보다 먼저 나오는 시간) 을 돌려준다."""
+    burst, on, vowel = kana_spec(ch)
+    pre = burst[1] if burst else 0.0
     n = int((pre + dur) * SR)
     tv = np.arange(n) / SR - pre
     v_end = dur
-    if jong and jong not in JONG_NASAL and jong not in (8, 15):
-        v_end = max(dur * 0.72, dur - 0.08)  # 받침 ㄱ/ㅂ/ㅅ 등은 소리를 짧게 끊음
     start = m_prev if m_prev is not None else m - 0.8
     semi = m + (start - m) * np.exp(-np.clip(tv, 0, None) / 0.018)
     semi = semi + 0.32 * np.clip((tv - 0.2) / 0.25, 0, 1) * np.sin(2 * np.pi * 5.4 * tv)
@@ -343,20 +411,14 @@ def vocal(ch, m, dur, m_prev=None):
     def fa(v):
         return np.array(VF[v][0], float)[:, None], np.array(VF[v][1], float)[:, None]
 
-    F, A = fa(JUNG[jung])
+    F, A = fa(vowel)
     F, A = np.repeat(F, n, 1), np.repeat(A, n, 1)
-    on = JUNG_GLIDE.get(jung) or CHO_NASAL.get(cho)
     if on:
         w = np.clip(tv / 0.07, 0, 1)
         Fo, Ao = fa(on)
         F, A = Fo * (1 - w) + F * w, Ao * (1 - w) + A * w
-    coda = JONG_NASAL.get(jong) or ("l" if jong in (8, 15) else None)
-    if coda:
-        w = np.clip((tv - v_end * 0.65) / max(0.03, v_end * 0.2), 0, 1)
-        Fc, Ac = fa(coda)
-        F, A = F * (1 - w) + Fc * w, A * (1 - w) + Ac * w
     bw = np.maximum(np.array([110.0, 140.0, 260.0])[:, None], 0.5 * f0[None, :])
-    A = A * np.array([1.0, 1.0, 1.8])[:, None]
+    A = A * np.array([1.0, 1.0, 1.8])[:, None] * (2.0 if vowel == "n" else 1.0)
     out = np.zeros(n)
     for k in range(1, max(1, int(6500 / (hz(m) * 1.03))) + 1):
         g = (A * np.exp(-0.5 * ((k * f0[None, :] - F) / bw) ** 2)).sum(0) + 0.012
@@ -381,6 +443,190 @@ def vocal(ch, m, dur, m_prev=None):
     return out * 0.22, pre
 
 
+# ───────────── 데포코 (UTAU 음원): 음원 조각의 음높이·길이를 바꿔 이어 붙인다 ─────────────
+class Voicebank:
+    """UTAU 음원 폴더나 zip 파일을 읽는다. oto.ini 설정대로 소리 조각을 꺼내 쓴다."""
+
+    def __init__(self, path):
+        self.path, self.zip, self.names = path, None, None
+        if os.path.isfile(path) and zipfile.is_zipfile(path):
+            self.zip = zipfile.ZipFile(path)
+            self.names = {}
+            for info in self.zip.infolist():
+                name = info.filename
+                if not info.flag_bits & 0x800:  # 일본 윈도우에서 만든 zip은 파일 이름이 cp932
+                    try:
+                        name = name.encode("cp437").decode("cp932")
+                    except UnicodeError:
+                        pass
+                self.names[name.replace("\\", "/").rsplit("/", 1)[-1]] = info
+        elif os.path.isdir(path) and not os.path.exists(os.path.join(path, "oto.ini")):
+            for sub in sorted(os.listdir(path)):  # Defoko/Defoko/oto.ini 처럼 한 겹 더 들어간 경우
+                if os.path.exists(os.path.join(path, sub, "oto.ini")):
+                    self.path = os.path.join(path, sub)
+                    break
+        self.oto = {}
+        for line in self._read("oto.ini").decode("cp932", "replace").splitlines():
+            if "=" not in line:
+                continue
+            fn, rest = line.split("=", 1)
+            p = rest.split(",")
+            if len(p) < 6:
+                continue
+            alias = p[0].strip() or fn.rsplit(".", 1)[0]
+            if alias.startswith("*") or alias in self.oto:
+                continue
+            self.oto[alias] = (fn.strip(),) + tuple(float(v or 0) for v in p[1:6])
+        self._cache = {}
+        self.sample(self.oto["あ"][0])  # 소리 파일을 실제로 읽을 수 있는지 미리 확인
+
+    def _read(self, name):
+        if self.zip is not None:
+            return self.zip.read(self.names[name])
+        with open(os.path.join(self.path, name), "rb") as f:
+            return f.read()
+
+    def sample(self, fn):
+        if fn in self._cache:
+            return self._cache[fn]
+        import io
+        with wave.open(io.BytesIO(self._read(fn))) as w:
+            sr, ch, raw = w.getframerate(), w.getnchannels(), w.readframes(w.getnframes())
+        x = np.frombuffer(raw, "<i2").astype(np.float64) / 32768
+        if ch > 1:
+            x = x.reshape(-1, ch).mean(1)
+        if sr != SR:
+            x = np.interp(np.arange(int(len(x) * SR / sr)) * sr / SR, np.arange(len(x)), x)
+        try:  # .frq: 256샘플마다 음높이 (55Hz = 무성음 표시)
+            b = self._read(fn[:-4] + "_wav.frq")
+            spf, nfr = struct.unpack_from("<i", b, 8)[0], struct.unpack_from("<i", b, 36)[0]
+            fr = np.frombuffer(b, "<f8", count=2 * nfr, offset=40).reshape(nfr, 2)[:, 0]
+            f0 = np.repeat(fr, int(round(spf * SR / sr)))
+        except (KeyError, FileNotFoundError, struct.error, ValueError):
+            f0 = np.full(len(x), 207.0)
+        f0 = np.concatenate([f0, np.full(max(0, len(x) - len(f0)), f0[-1] if len(f0) else 0.0)])[: len(x)]
+        self._cache[fn] = (x,) + epochs(x, f0)
+        return self._cache[fn]
+
+
+def epochs(x, f0):
+    """유성음은 한 주기마다 파형 꼭대기에, 무성음은 4ms마다 기준점을 찍는다."""
+    n = len(x)
+    xl = ffilt(x, hi=1000)
+    marks, per, voiced = [], [], []
+    i = 0
+    while i < n:
+        if f0[i] > 60:
+            P = SR / f0[i]
+            if voiced and voiced[-1]:
+                lo, hi = int(marks[-1] + 0.75 * P), int(marks[-1] + 1.25 * P) + 1
+            else:
+                lo, hi = i, int(i + P) + 1
+            hi = min(hi, n)
+            if hi <= lo:
+                break
+            j = lo + int(np.argmax(xl[lo:hi]))
+            marks.append(j)
+            per.append(P)
+            voiced.append(True)
+            i = j + 1
+        else:
+            marks.append(i)
+            per.append(176.0)
+            voiced.append(False)
+            i += 176
+    return np.array(marks), np.array(per), np.array(voiced)
+
+
+_HANN = {}
+
+
+def psola(x, marks, per, voiced, src, f0_out):
+    """src[출력 샘플] = 원본에서 읽을 위치, f0_out[출력 샘플] = 목표 음높이(Hz)."""
+    n_out = len(src)
+    pad_ = int(per.max()) + 2
+    xp = np.pad(x, (pad_, pad_))
+    out = np.zeros(n_out + 2 * pad_)
+    ws = np.zeros_like(out)
+    t = 0.0
+    while t < n_out:
+        ti = int(t)
+        k = int(np.searchsorted(marks, src[ti]))
+        if k >= len(marks) or (k > 0 and src[ti] - marks[k - 1] < marks[k] - src[ti]):
+            k -= 1
+        L = int(per[k])
+        w = _HANN.get(L)
+        if w is None:
+            w = _HANN[L] = np.hanning(2 * L + 1)
+        m = marks[k] + pad_
+        o = ti + pad_ - L
+        out[o:o + 2 * L + 1] += xp[m - L:m + L + 1] * w
+        ws[o:o + 2 * L + 1] += w
+        t += SR / f0_out[ti] if voiced[k] else per[k]
+    return out[pad_:pad_ + n_out] / np.maximum(ws[pad_:pad_ + n_out], 0.5)
+
+
+def fit_pre(oto, prev_dur):
+    """UTAU처럼: 앞 음표가 짧으면 자음이 앞 음표를 절반 넘게 잡아먹지 않도록 (선행발성, 겹침)을 줄인다.
+    돌려주는 값: (선행발성 ms, 겹침 ms, 자음 앞부분을 건너뛸 ms)."""
+    pre, ov = oto[4], max(0.0, oto[5])
+    if prev_dur is not None and pre - ov > prev_dur * 500:
+        k = prev_dur * 500 / (pre - ov)
+        return pre * k, ov * k, pre * (1 - k)
+    return pre, ov, 0.0
+
+
+def defoko_note(vb, kana, m, dur, m_prev, fit, nxt_fit):
+    """데포코로 가나 한 박을 부른다. fit = fit_pre() 결과, nxt_fit = 이어지는 다음 박의 fit (없으면 None).
+    (소리, 박자보다 먼저 나오는 시간) 을 돌려준다."""
+    fn, off, cons, cut = vb.oto[kana][:4]
+    pre, ov, skip = fit
+    x, marks, per, voiced = vb.sample(fn)
+    ms = SR / 1000.0
+    s0, sc = (off + skip) * ms, (off + cons) * ms
+    s1 = len(x) - cut * ms if cut >= 0 else (off - cut) * ms
+    s1 = max(s1, sc + 1)
+    if nxt_fit is not None:  # 다음 박과 이어지면, 다음 박 자음과 겹치는 구간까지 소리를 끈다
+        end = max(0.02, dur - (nxt_fit[0] - nxt_fit[1]) / 1000.0)
+        tail = max(0.005, nxt_fit[1] / 1000.0)
+    else:
+        end, tail = dur + 0.04, 0.04
+    n = max(1, int((pre / 1000.0 + end) * SR))
+    tau = np.arange(n, dtype=np.float64)
+    cl = sc - s0
+    src = np.where(tau < cl, s0 + tau, sc + (tau - cl) * (s1 - sc) / max(1.0, n - cl))
+    tv = tau / SR - pre / 1000.0
+    start = m_prev if m_prev is not None else m - 0.8
+    semi = m + (start - m) * np.exp(-np.clip(tv + 0.015, 0, None) / 0.025)
+    semi = semi + 0.3 * np.clip((tv - 0.22) / 0.25, 0, 1) * np.sin(2 * np.pi * 5.6 * tv)
+    y = psola(x, marks, per, voiced, np.clip(src, 0, len(x) - 1), 440.0 * 2 ** ((semi - 69) / 12))
+    a = min(n, int(max(ov, 5) * ms))
+    r = min(n, int(tail * SR))
+    if a:
+        y[:a] *= np.linspace(0, 1, a)
+    if r:
+        y[-r:] *= np.linspace(1, 0, r)
+    return y, pre / 1000.0
+
+
+def find_voice(arg=None):
+    """데포코 음원을 찾아 읽는다. 없으면 None."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    cands = [arg] if arg else []
+    for d in (here, os.getcwd(), os.path.expanduser("~")):
+        for name in ("Defoko", "Defoko.zip", os.path.join("voices", "Defoko"), os.path.join("voices", "Defoko.zip")):
+            cands.append(os.path.join(d, name))
+    for c in cands:
+        if c and os.path.exists(c):
+            try:
+                return Voicebank(c)
+            except Exception as e:  # 읽다가 실패하면 다음 후보로
+                print("데포코 음원을 읽지 못했습니다 (%s): %s" % (c, e), flush=True)
+                if os.path.isdir(c):
+                    print("  압축을 풀 때 파일 이름이 깨졌을 수 있어요. zip 파일을 그대로 --voice 로 지정해 보세요.")
+    return None
+
+
 def place(buf, t, sig, gain=1.0):
     i = int(round(t * SR))
     if i < 0:
@@ -401,7 +647,7 @@ def sidechain(n, kicks, beat, depth=0.6):
     return sc
 
 
-def render(tl):
+def render(tl, vb=None):
     N = int((tl.length + 2.5) * SR)
     # 곡 길이만큼의 버퍼는 메모리를 많이 먹으니 float32로 (512MB 기기에서도 돌아가게)
     drums, bassb, padb, bellb, voc, fx = (np.zeros(N, np.float32) for _ in range(6))
@@ -465,13 +711,31 @@ def render(tl):
                 for i in range(4):
                     place(bellb, T + i * beat, bell(notes[ARP[i * 2]] + 24, 1.4), 0.7 * g)
 
+    vocd = np.zeros(N, np.float32) if vb is not None else None  # 데포코 파트
     for L in tl.lines:
+        syls = L["syls"]
+        defoko = vb is not None and L["defoko"]
         prev, prev_end = None, -1.0
-        for s in L["syls"]:
-            mp = prev if abs(s["t"] - prev_end) < 0.02 else None
-            sig, pre = vocal(s["ch"], s["m"], s["dur"], mp)
-            place(voc, s["t"] - pre, sig)
+        for i, s in enumerate(syls):
+            joined = abs(s["t"] - prev_end) < 0.02
+            mp = prev if joined else None
+            if defoko and s["ch"] in vb.oto:
+                fit = fit_pre(vb.oto[s["ch"]], syls[i - 1]["dur"] if joined and i > 0 else None)
+                nx = syls[i + 1] if i + 1 < len(syls) else None
+                nxt_fit = fit_pre(vb.oto[nx["ch"]], s["dur"]) if (
+                    nx and nx["ch"] in vb.oto and abs(nx["t"] - s["t"] - s["dur"]) < 0.02) else None
+                sig, pre = defoko_note(vb, s["ch"], s["m"], s["dur"], mp, fit, nxt_fit)
+                place(vocd, s["t"] - pre, sig)
+            else:
+                sig, pre = vocal(s["ch"], s["m"], s["dur"], mp)
+                place(voc, s["t"] - pre, sig)
             prev, prev_end = s["m"], s["t"] + s["dur"]
+    if vocd is not None:  # 데포코 파트 음량을 합성 목소리 파트에 맞춤
+        a, b = np.abs(voc) > 1e-4, np.abs(vocd) > 1e-4
+        if a.any() and b.any():
+            vocd *= 1.15 * np.sqrt((voc[a] ** 2).mean() / (vocd[b] ** 2).mean())
+        voc += vocd
+        del vocd, a, b
 
     # 다 쓴 버퍼는 바로 버리면서 섞는다 (최대 메모리를 낮게 유지)
     sc = sidechain(N, kicks, beat)
@@ -707,8 +971,9 @@ GLITCH = "░▒▓#%@&"
 class Scene:
     FX, FY, FS = 28, 8, 24  # 가운데 틀 (도트 좌표)
 
-    def __init__(self, tl, song, vis):
+    def __init__(self, tl, song, vis, lang="ko", defoko=False):
         self.tl, self.song, self.vis = tl, song, vis
+        self.lang, self.defoko = lang, defoko
         acc = song["accent"]
         self.acc = acc
         self.girl_pal = {"h": (58, 64, 92), "H": (120, 132, 176), "s": (250, 222, 204), "e": (40, 36, 60),
@@ -778,18 +1043,24 @@ class Scene:
             if r.random() < 0.85:
                 scr.fill(x, r.randint(8, 26), 5, 5, WHITE)
 
+    def shown(self, L, t):
+        """가사 줄에서 지금까지 부른 만큼(비율)의 글자 수. 부르는 가나와 보이는 글자 수가 달라서 비율로 맞춘다."""
+        units = sum(1 for c in L["text"][self.lang] if c != " ")
+        sung = sum(1 for s in L["syls"] if s["t"] - 0.03 <= t)
+        return (sung * units + len(L["syls"]) - 1) // len(L["syls"])
+
     def vlyrics(self, scr, t, secs, cols=(76, 73, 70), colors=(235, 120, 65)):
         lines = [L for L in self.tl.lines if L["sec"] in secs and L["t0"] - 0.05 <= t][-len(cols):]
         for i, L in enumerate(reversed(lines)):
-            row, si = 2, 0
-            for ch in L["text"]:
+            row, left = 2, self.shown(L, t)
+            for ch in L["text"][self.lang]:
                 if ch == " ":
                     row += 1
                     continue
-                if L["syls"][si]["t"] - 0.03 > t:
+                if left <= 0:
                     break
-                si += 1
-                scr.text(cols[i], row, ch, gray(colors[i]))
+                left -= 1
+                scr.text(cols[i], row, "｜" if ch == "ー" else ch, gray(colors[i]))  # 세로쓰기 장음
                 row += 1
 
     def karaoke(self, scr, t, secs, row=19):
@@ -797,15 +1068,15 @@ class Scene:
         if not lines:
             return
         L = lines[-1]
-        col, si = 40 - textw(L["text"]) // 2, 0
-        for ch in L["text"]:
+        text = L["text"][self.lang]
+        col, left = 40 - textw(text) // 2, self.shown(L, t)
+        for ch in text:
             if ch == " ":
                 col += 1
                 continue
-            sung = L["syls"][si]["t"] - 0.03 <= t
-            si += 1
-            scr.text(col, row, ch, WHITE if sung else gray(55))
-            col += 2
+            scr.text(col, row, ch, WHITE if left > 0 else gray(55))
+            left -= 1
+            col += cw(ch)
 
     def dashes(self, scr, g16, lvl, row=20, dense=False):
         r = random.Random(g16 * 131 + 7)
@@ -827,7 +1098,7 @@ class Scene:
                 scr.text(28 + i, 22, blk[min(8, lv)], c)
 
     def header(self, scr, t, glitch=None):
-        title = "「" + self.song["title"] + "」"
+        title = "「" + self.song["title"][self.lang] + "」"
         if glitch is not None:
             r = random.Random(glitch)
             title = "".join(r.choice(GLITCH) if r.random() < 0.5 else c for c in "NO SIGNAL")
@@ -836,6 +1107,11 @@ class Scene:
         tm = "▶ %d:%02d / %d:%02d" % (t // 60, t % 60, self.tl.length // 60, self.tl.length % 60)
         scr.text(79 - textw(tm), 0, tm, gray(120))
         scr.text(1, 23, "[Q] 종료", gray(90))
+        sec = self.tl.section_at(t)["name"]
+        later = [s["name"] for s in self.tl.sections].index(sec) >= \
+            [s["name"] for s in self.tl.sections].index(self.song.get("defoko_from", "outro"))
+        voice = "목소리: 데포코" if (self.defoko and later) else "목소리: 합성"
+        scr.text(12, 23, voice, shade(self.acc, 0.7) if (self.defoko and later) else gray(70))
         scr.text(79 - textw("맛보기 1곡"), 23, "맛보기 1곡", gray(60))
 
     # ── 장면 ──
@@ -875,7 +1151,8 @@ class Scene:
                     scr.text(r.randint(2, 76), r.randint(2, 20), r.choice(GLITCH) * r.randint(1, 6), gray(r.randint(60, 200)))
             elif beat_in == 2:  # 삐—
                 scr.fill(self.FX + 10, self.FY + 10, 4, 4, WHITE)
-                scr.text(39, 19, "삐", WHITE)
+                beep = "삐" if self.lang == "ko" else "ピー"
+                scr.text(40 - textw(beep) // 2, 19, beep, WHITE)
             elif (bt * 4) % 1 < 0.5:  # 정적
                 scr.text(40, 11, "_", gray(200))
             return
@@ -911,7 +1188,7 @@ class Scene:
             if beat_in in (1, 3) and bf < 0.5:
                 self.brackets(scr, min(8, 5 + (2 * bar_in if name == "pre" else 0)), gray(160))
             self.girl(scr, t, dx=dx)
-            beep_on = any(s["ch"] == "삐" and s["t"] <= t < s["t"] + s["dur"] for L in tl.lines for s in L["syls"])
+            beep_on = any(s["ch"] == "ぴ" and s["t"] <= t < s["t"] + s["dur"] for L in tl.lines for s in L["syls"])
             self.phone(scr, display=WHITE if beep_on else None)
             self.tower(scr, light=bf < 0.5)
             if beat_in == 0 and bf < 0.5:
@@ -1108,10 +1385,12 @@ class Player:
                 self.proc.kill()
 
 
-def build():
+def build(lang="ko", vb="auto"):
     tl = Timeline(SONG)
-    mix = render(tl)
-    return tl, mix, Scene(tl, SONG, analyze(mix))
+    if vb == "auto":
+        vb = find_voice()
+    mix = render(tl, vb)
+    return tl, mix, Scene(tl, SONG, analyze(mix), lang=lang, defoko=vb is not None)
 
 
 def main():
@@ -1124,11 +1403,18 @@ def main():
     ap.add_argument("--mute", action="store_true", help="소리 없이 화면만")
     ap.add_argument("--offset", type=float, default=0.0, help="화면 지연 (ms)")
     ap.add_argument("--256", dest="c256", action="store_true", help="256색 모드")
+    ap.add_argument("--lang", choices=("ko", "ja"), default="ko", help="화면 가사: ko 한국어 번역 / ja 일본어")
+    ap.add_argument("--voice", help="데포코 음원 폴더 또는 zip 경로")
     args = ap.parse_args()
 
+    vb = find_voice(args.voice)
+    if vb is None:
+        print("데포코 음원을 찾지 못해 끝까지 합성 목소리로 부릅니다. (--voice 로 폴더나 zip 경로를 알려 주세요)")
+    else:
+        print("데포코 음원:", vb.path)
     print("곡을 합성하는 중입니다... (작은 기기에서는 1분 넘게 걸릴 수 있어요)", flush=True)
     t_build = time.time()
-    tl, mix, scene = build()
+    tl, mix, scene = build(args.lang, vb=vb)
     print("완료 (%.1f초)" % (time.time() - t_build), flush=True)
     if args.wav:
         write_wav(args.wav, mix)
