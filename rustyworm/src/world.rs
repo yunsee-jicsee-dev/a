@@ -10,9 +10,9 @@ pub const ROBOT_RADIUS: f64 = 10.0;
 /// Farthest distance the sonar reports (cm).
 pub const SONAR_MAX: f64 = 300.0;
 /// Forward speed per unit of motor speed (cm/s): speed 150 is about 18 cm/s.
-const CM_PER_S_PER_SPEED: f64 = 0.12;
+pub const CM_PER_S_PER_SPEED: f64 = 0.12;
 /// Spin rate per unit of motor speed (deg/s): speed 150 is about 120 deg/s.
-const DEG_PER_S_PER_SPEED: f64 = 0.8;
+pub const DEG_PER_S_PER_SPEED: f64 = 0.8;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Motion {

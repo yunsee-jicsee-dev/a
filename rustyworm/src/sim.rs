@@ -1,7 +1,7 @@
 //! The robot loop of the GoPiGo connectome: sense, stimulate, run the
 //! connectome, then drive the wheels from the left and right muscle sums.
 
-use crate::brain::{Brain, FOOD, NOSE_TOUCH};
+use crate::brain::{Brain, FOOD, FOOD_LEFT, FOOD_RIGHT, NOSE_TOUCH};
 use crate::world::{Motion, World};
 
 /// The sonar distance (cm) under which the nose counts as touched.
@@ -59,36 +59,53 @@ pub fn motor_plan(left: i32, right: i32) -> Vec<Step> {
     plan
 }
 
+/// Which food cells the smell reaches: all of them, as in the original, or
+/// only the half on the side the food is on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Smell {
+    Both,
+    Left,
+    Right,
+}
+
 /// What happened in one pass of the robot loop.
 pub struct Tick {
     pub stimulus: Stimulus,
+    pub smell: Smell,
     pub sonar: f64,
     pub left: i32,
     pub right: i32,
     pub plan: Vec<Step>,
 }
 
-pub struct Sim {
+/// The brain and its loop, apart from any world: senses in, wheel plan out.
+/// The terminal version and the 3D version both drive the robot with it.
+pub struct Mind {
     pub brain: Brain,
-    pub world: World,
     pub last: Option<Tick>,
     pub nose_ticks: u64,
     pub food_ticks: u64,
 }
 
-impl Sim {
-    pub fn new(world: World) -> Sim {
-        Sim { brain: Brain::new(), world, last: None, nose_ticks: 0, food_ticks: 0 }
+impl Default for Mind {
+    fn default() -> Mind {
+        Mind::new()
+    }
+}
+
+impl Mind {
+    pub fn new() -> Mind {
+        Mind { brain: Brain::new(), last: None, nose_ticks: 0, food_ticks: 0 }
     }
 
-    /// Sense and think: read the sonar, stimulate, run the connectome and
+    /// One pass of the robot loop, given the sonar reading (cm) and which
+    /// side the food smell comes from: stimulate, run the connectome and
     /// return the wheel plan (which the caller plays out over time).
     ///
     /// The original also cycles a food timer (food for 4 passes, then 37
     /// passes that do nothing and take no time); those empty passes are
     /// skipped here, so food is sensed whenever the nose is free.
-    pub fn think(&mut self) -> &Tick {
-        let sonar = self.world.sonar();
+    pub fn think(&mut self, sonar: f64, smell: Smell) -> &Tick {
         let stimulus = if sonar < NOSE_DISTANCE { Stimulus::Nose } else { Stimulus::Food };
         match stimulus {
             Stimulus::Nose => {
@@ -97,7 +114,11 @@ impl Sim {
             }
             Stimulus::Food => {
                 self.food_ticks += 1;
-                self.brain.stimulate(&FOOD)
+                match smell {
+                    Smell::Both => self.brain.stimulate(&FOOD),
+                    Smell::Left => self.brain.stimulate(&FOOD_LEFT),
+                    Smell::Right => self.brain.stimulate(&FOOD_RIGHT),
+                }
             }
         }
         let (left, right) = self.brain.tick();
@@ -107,8 +128,26 @@ impl Sim {
             // The original sleeps half a second after each food pass.
             plan.push(Step::Wait(0.5));
         }
-        self.last = Some(Tick { stimulus, sonar, left, right, plan });
+        self.last = Some(Tick { stimulus, smell, sonar, left, right, plan });
         self.last.as_ref().unwrap()
+    }
+}
+
+/// The terminal version: the mind in the terminal's room.
+pub struct Sim {
+    pub mind: Mind,
+    pub world: World,
+}
+
+impl Sim {
+    pub fn new(world: World) -> Sim {
+        Sim { mind: Mind::new(), world }
+    }
+
+    /// Read the sonar and think, with the original's smell on both sides.
+    pub fn think(&mut self) -> &Tick {
+        let sonar = self.world.sonar();
+        self.mind.think(sonar, Smell::Both)
     }
 }
 
@@ -134,5 +173,25 @@ mod tests {
         assert_eq!(moves(0, 5), vec![LeftRot]);
         assert!(matches!(motor_plan(500, 0)[0], Step::Speed(150)));
         assert!(matches!(motor_plan(1, 1)[0], Step::Speed(75)));
+    }
+
+    #[test]
+    fn nose_wins_over_smell() {
+        let mut m = Mind::new();
+        assert_eq!(m.think(10.0, Smell::Left).stimulus, Stimulus::Nose);
+    }
+
+    #[test]
+    fn left_smell_drives_left_cells_only() {
+        use crate::brain::{Brain, FOOD_LEFT};
+        let mut m = Mind::new();
+        let mut b = Brain::new();
+        for _ in 0..40 {
+            let t = m.think(300.0, Smell::Left);
+            let (l, r) = (t.left, t.right);
+            b.stimulate(&FOOD_LEFT);
+            assert_eq!(b.tick(), (l, r));
+        }
+        assert_eq!(m.last.as_ref().unwrap().smell, Smell::Left);
     }
 }

@@ -22,6 +22,10 @@ pub const NOSE_TOUCH: [&str; 10] = [
 ];
 /// Chemosensory neurons the original stimulates as "food".
 pub const FOOD: [&str; 8] = ["ADFL", "ADFR", "ASGR", "ASGL", "ASIL", "ASIR", "ASJR", "ASJL"];
+/// The left half of FOOD, for smell that comes from the left.
+pub const FOOD_LEFT: [&str; 4] = ["ADFL", "ASGL", "ASIL", "ASJL"];
+/// The right half of FOOD, for smell that comes from the right.
+pub const FOOD_RIGHT: [&str; 4] = ["ADFR", "ASGR", "ASIR", "ASJR"];
 
 pub struct Brain {
     pub names: Vec<String>,

@@ -1,11 +1,9 @@
 //! RustyWorm: the C. elegans connectome driving a simulated two-wheeled robot,
 //! in a terminal. A Rust port of the GoPiGo connectome (Busbice et al.).
 
-mod brain;
 mod render;
-mod sim;
-mod world;
 
+use rustyworm::{brain, sim, world};
 use sim::{Sim, Step, Stimulus};
 use std::io::{IsTerminal, Read, Write};
 use std::process::{Command, Stdio};
@@ -112,7 +110,7 @@ fn headless(o: &Options, seconds: f64) {
             sonar,
             left,
             right,
-            s.brain.fired_count()
+            s.mind.brain.fired_count()
         );
         play(&mut s, &plan, &mut |_| true);
         println!(
@@ -127,9 +125,9 @@ fn headless(o: &Options, seconds: f64) {
     println!(
         "done: {:.1} s, {} ticks (food {}, nose {}), moved {:.2} m, {} bumps",
         s.world.time,
-        s.brain.ticks,
-        s.food_ticks,
-        s.nose_ticks,
+        s.mind.brain.ticks,
+        s.mind.food_ticks,
+        s.mind.nose_ticks,
         s.world.odometer / 100.0,
         s.world.bumps
     );
@@ -274,7 +272,7 @@ fn live(o: &Options) {
     println!(
         "RustyWorm: {:.1} s simulated, {} connectome ticks, moved {:.2} m.",
         s.world.time,
-        s.brain.ticks,
+        s.mind.brain.ticks,
         s.world.odometer / 100.0
     );
 }

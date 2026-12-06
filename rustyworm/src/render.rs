@@ -2,8 +2,8 @@
 //! 80x24 terminal. Only ASCII is drawn, so the layout holds in any locale
 //! (box-drawing and arrow characters are double-width in some CJK setups).
 
-use crate::sim::{Sim, Step, Stimulus};
-use crate::world::World;
+use rustyworm::sim::{Sim, Step, Stimulus};
+use rustyworm::world::World;
 use std::f64::consts::PI;
 use std::fmt::Write;
 
@@ -110,7 +110,7 @@ pub struct View {
 
 pub fn draw(sim: &Sim, view: &View) -> String {
     let world = &sim.world;
-    let brain = &sim.brain;
+    let brain = &sim.mind.brain;
     let mut cv = Canvas::new(24);
 
     // Title.
@@ -168,7 +168,7 @@ pub fn draw(sim: &Sim, view: &View) -> String {
         let py = world.y + world.heading.sin() * d;
         let (c, r) = cell_of(world, px, py);
         if let Some((rr, cc)) = inside(c, r) {
-            let color = if sonar < crate::sim::NOSE_DISTANCE { RED } else { CYAN };
+            let color = if sonar < rustyworm::sim::NOSE_DISTANCE { RED } else { CYAN };
             if cv.cells[rr][cc].ch != '#' {
                 cv.put(rr, cc, ':', color);
             }
@@ -188,7 +188,7 @@ pub fn draw(sim: &Sim, view: &View) -> String {
     let px = ROOM_COLS + 4;
     let mut panel: Vec<(String, &'static str)> = Vec::new();
     let mut line = |_: &mut Canvas, s: &str, color: &'static str| panel.push((s.to_string(), color));
-    match sim.last.as_ref() {
+    match sim.mind.last.as_ref() {
         Some(t) => {
             let (label, color) = match t.stimulus {
                 Stimulus::Food => ("FOOD smell", GREEN),
@@ -221,7 +221,7 @@ pub fn draw(sim: &Sim, view: &View) -> String {
     let neurons = brain.is_muscle.iter().filter(|m| !**m).count();
     line(&mut cv, &format!("fired  {:3} / {} cells", brain.fired_count(), neurons), "");
     line(&mut cv, &format!("ticks  {}", brain.ticks), DIM);
-    line(&mut cv, &format!("food {} / nose {}", sim.food_ticks, sim.nose_ticks), DIM);
+    line(&mut cv, &format!("food {} / nose {}", sim.mind.food_ticks, sim.mind.nose_ticks), DIM);
     line(&mut cv, &format!("moved {:.1} m, bumps {}", world.odometer / 100.0, world.bumps), DIM);
     for (i, (s, color)) in panel.iter().enumerate() {
         cv.text(2 + i, px, s, color);
