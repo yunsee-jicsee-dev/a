@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RustyWorm 3D</title>
+<style>
+/* VOICE: a game cabinet; the picture is everything and the housing stays quiet.
+   IDEA: a dark bench with the robot's lit block world in the middle.
+   PICTURE: the canvas itself, as large as the window allows.
+   COLOUR and TYPE: near-black ground, soft grey text, the system's sans.
+   LAYOUT: canvas centred and letterboxed above one footer line. */
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#15171b;color:#b4b8c1;font:13px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+#stage{position:fixed;left:0;right:0;top:0;bottom:30px;display:flex;align-items:center;justify-content:center}
+canvas{display:block;cursor:crosshair;outline:none;touch-action:none;box-shadow:0 0 0 1px #2a2d34,0 12px 40px rgba(0,0,0,.45)}
+footer{position:fixed;left:0;right:0;bottom:0;height:30px;line-height:30px;padding:0 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
+#shown{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(8,9,11,.72)}
+#shown[hidden]{display:none}
+#shown>div{background:#23262d;color:#e4e6ea;padding:16px;border-radius:8px;width:min(680px,92vw);display:flex;flex-direction:column;gap:10px}
+#shown textarea{width:100%;height:50vh;font:12px/1.45 ui-monospace,Menlo,Consolas,monospace;background:#15171b;color:#e4e6ea;border:1px solid #3a3e47;border-radius:4px;padding:8px;resize:none}
+#shown button{align-self:flex-end;font:inherit;color:#15171b;background:#ffd050;border:0;border-radius:4px;padding:8px 18px;min-height:36px;cursor:pointer}
+#shown button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="screen" width="960" height="600" tabindex="0"></canvas></div>
+<footer id="foot">Build with the mouse, Tab to release the robot, H for help. Maps are kept in this browser and are lost if its data is cleared: press Ctrl+E to export the ones you want to keep.</footer>
+<input id="file" type="file" accept=".rwmap,text/plain" hidden>
+<div id="shown" hidden><div><b id="shown-title"></b><textarea id="shown-text" readonly spellcheck="false"></textarea><button id="shown-close" type="button">Close</button></div></div>
+<script>
+{
+const WASM = "__WASM_BASE64__";
+const MAX_FILE = 4 * 1024 * 1024;
+const NAMED = { Tab: 1, Enter: 2, Escape: 3, Backspace: 4, Delete: 5, ArrowLeft: 6, ArrowRight: 7, ArrowUp: 8, ArrowDown: 9, PageUp: 10, PageDown: 11, Home: 12, F1: 13 };
+const KEPT_FROM_BROWSER = new Set(['Tab', ' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'F1']);
+
+const canvas = document.getElementById('screen');
+const ctx = canvas.getContext('2d');
+const stage = document.getElementById('stage');
+const foot = document.getElementById('foot');
+const fileInput = document.getElementById('file');
+const shown = document.getElementById('shown');
+const shownText = document.getElementById('shown-text');
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+let ex = null;
+let memory = null;
+let dead = false;
+let held = null;
+let downloads = null;
+let askedClaude = false;
+
+// Storage: localStorage where the browser allows it, else memory for this visit.
+let store = null;
+try {
+  localStorage.setItem('rustyworm3d/probe', '1');
+  localStorage.removeItem('rustyworm3d/probe');
+  store = localStorage;
+} catch (e) {
+  foot.textContent = 'Build with the mouse, Tab to release the robot, H for help. This browser keeps nothing for this page: press Ctrl+E to export the maps you want to keep.';
+}
+const mem = new Map();
+const get = k => { try { return store ? store.getItem(k) : (mem.has(k) ? mem.get(k) : null); } catch (e) { return null; } };
+const set = (k, v) => { try { if (store) store.setItem(k, v); else mem.set(k, v); return 0; } catch (e) { return 1; } };
+function keys(prefix) {
+  const out = [];
+  try {
+    const all = store ? Array.from({ length: store.length }, (_, i) => store.key(i)) : Array.from(mem.keys());
+    for (const k of all) if (k && k.startsWith(prefix)) out.push(k.slice(prefix.length));
+  } catch (e) {}
+  return out;
+}
+
+const text = (p, n) => dec.decode(new Uint8Array(memory.buffer, p, n));
+const hold = s => { held = enc.encode(s); return held.length; };
+
+// Calls into the app; after a crash, none.
+function call(name, ...args) {
+  if (dead || !ex) return 0;
+  try {
+    return ex[name](...args);
+  } catch (e) {
+    dead = true;
+    console.error('rustyworm3d stopped: ' + e);
+    foot.textContent = 'RustyWorm 3D stopped with an error. Reload the page to go on from the last autosave.';
+    return 0;
+  }
+}
+
+function askClaude() {
+  if (askedClaude || !window.claude || typeof window.claude.use !== 'function') return;
+  askedClaude = true;
+  window.claude.use('downloads').then(d => { downloads = d; }, () => {});
+}
+
+function framed() {
+  try { return window.self !== window.top; } catch (e) { return true; }
+}
+
+function showText(name, map, why) {
+  document.getElementById('shown-title').textContent = (why ? why + ' ' : '') + 'Copy this text into a file called ' + name + '.rwmap to keep or share the map.';
+  shownText.value = map;
+  shown.hidden = false;
+  shownText.focus();
+  shownText.select();
+  shownText.scrollTop = 0;
+}
+function hideText() {
+  shown.hidden = true;
+  canvas.focus();
+}
+document.getElementById('shown-close').addEventListener('click', hideText);
+
+// 0 downloaded, 1 copied to the clipboard, 2 shown as text, 3 handed to claude.ai.
+function exportMap(name, map) {
+  askClaude();
+  if (downloads) {
+    downloads.save({ filename: name + '.rwmap.txt', data: map }).catch(e => { if (!e || e.code !== 'declined') showText(name, map, 'The file could not be saved here.'); });
+    return 3;
+  }
+  if (!framed()) {
+    const url = URL.createObjectURL(new Blob([map], { type: 'text/plain' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name + '.rwmap';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    return 0;
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(map).catch(() => showText(name, map, 'This page may not use the clipboard.'));
+    return 1;
+  }
+  showText(name, map);
+  return 2;
+}
+
+const env = {
+  js_storage_get: (p, n) => { const v = get(text(p, n)); return v === null ? -1 : hold(v); },
+  js_storage_keys: (p, n) => hold(keys(text(p, n)).join('\n')),
+  js_take: dst => { if (held) new Uint8Array(memory.buffer, dst, held.length).set(held); held = null; },
+  js_storage_set: (k, kn, v, vn) => set(text(k, kn), text(v, vn)),
+  js_export: (n, nn, m, mn) => exportMap(text(n, nn), text(m, mn)),
+  js_import: () => { fileInput.value = ''; fileInput.click(); },
+  js_set_title: (p, n) => { document.title = text(p, n); },
+  js_log: (p, n) => {
+    const s = 'rustyworm3d: ' + text(p, n);
+    if (s.startsWith('rustyworm3d: panic')) console.error(s); else console.log(s);
+  },
+};
+
+// Importing: the file chooser, a dropped file, or pasted map text.
+function importText(t) {
+  const bytes = enc.encode(t);
+  const p = call('rw_alloc', bytes.length);
+  if (dead) return;
+  new Uint8Array(memory.buffer, p, bytes.length).set(bytes);
+  call('rw_import', p, bytes.length);
+}
+function importFile(file) {
+  if (!file) return;
+  // A file too big to be a map is cut just past the limit, so the app says so.
+  file.slice(0, MAX_FILE + 1).text().then(importText, e => console.log('rustyworm3d: could not read ' + file.name + ': ' + e));
+}
+const looksLikeMap = t => typeof t === 'string' && t.replace(/^﻿/, '').trimStart().startsWith('rustyworm-map');
+fileInput.addEventListener('change', () => importFile(fileInput.files[0]));
+window.addEventListener('paste', e => {
+  if (e.target === shownText) return;
+  const t = e.clipboardData && e.clipboardData.getData('text');
+  if (looksLikeMap(t)) {
+    e.preventDefault();
+    importText(t);
+  }
+});
+window.addEventListener('dragover', e => {
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+});
+window.addEventListener('drop', e => {
+  e.preventDefault();
+  const dt = e.dataTransfer;
+  if (!dt) return;
+  if (dt.files && dt.files.length) importFile(dt.files[0]);
+  else if (looksLikeMap(dt.getData('text'))) importText(dt.getData('text'));
+});
+
+// The picture: scaled to fit, sharp when it is blown up by whole steps.
+function fit() {
+  const s = Math.max(0.1, Math.min(stage.clientWidth / canvas.width, stage.clientHeight / canvas.height));
+  canvas.style.width = Math.floor(canvas.width * s) + 'px';
+  canvas.style.height = Math.floor(canvas.height * s) + 'px';
+  canvas.style.imageRendering = s >= 2 || Math.abs(s - Math.round(s)) < 0.01 ? 'pixelated' : 'auto';
+}
+window.addEventListener('resize', fit);
+
+function present() {
+  const w = ex.rw_width();
+  const h = ex.rw_height();
+  if (!w || !h) return;
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+    fit();
+  }
+  ctx.putImageData(new ImageData(new Uint8ClampedArray(memory.buffer, ex.rw_pixels(), w * h * 4), w, h), 0, 0);
+}
+
+let last = 0;
+function tick(now) {
+  if (dead) return;
+  const dt = last ? Math.min(0.25, Math.max(0, (now - last) / 1000)) : 0;
+  last = now;
+  if (call('rw_frame', dt)) present();
+  requestAnimationFrame(tick);
+}
+
+// Mouse: positions in picture pixels; moves and releases anywhere in the
+// window, so a drag that leaves the picture still ends.
+function at(e) {
+  const r = canvas.getBoundingClientRect();
+  return [Math.floor((e.clientX - r.left) * canvas.width / r.width), Math.floor((e.clientY - r.top) * canvas.height / r.height)];
+}
+const mods = e => (e.shiftKey ? 1 : 0) | (e.ctrlKey || e.metaKey ? 2 : 0);
+canvas.addEventListener('mousedown', e => {
+  e.preventDefault();
+  canvas.focus();
+  const [x, y] = at(e);
+  call('rw_mouse', 1, e.button, x, y, mods(e));
+}, { passive: false });
+window.addEventListener('mousemove', e => {
+  if (e.target === canvas) e.preventDefault();
+  const [x, y] = at(e);
+  call('rw_mouse', 0, 0, x, y, 0);
+}, { passive: false });
+window.addEventListener('mouseup', e => {
+  if (e.target === canvas) e.preventDefault();
+  const [x, y] = at(e);
+  call('rw_mouse', 2, e.button, x, y, mods(e));
+}, { passive: false });
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+let wheel = 0;
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  wheel += e.deltaMode === 1 ? e.deltaY * 40 : e.deltaMode === 2 ? e.deltaY * 800 : e.deltaY;
+  const steps = Math.trunc(wheel / 100);
+  if (!steps) return;
+  wheel -= steps * 100;
+  const [x, y] = at(e);
+  call('rw_wheel', -steps, x, y, mods(e));
+}, { passive: false });
+
+// Keys: everything typed reaches the app, except in the text box.
+window.addEventListener('keydown', e => {
+  if (e.target === shownText) {
+    if (e.key === 'Escape') hideText();
+    return;
+  }
+  if (e.isComposing || (e.altKey && !e.ctrlKey)) return;
+  let code = NAMED[e.key];
+  let ch = 0;
+  if (code === undefined) {
+    const chars = Array.from(e.key);
+    if (chars.length !== 1) return;
+    code = 0;
+    ch = chars[0].codePointAt(0);
+  }
+  const ctrl = e.ctrlKey || e.metaKey;
+  if (KEPT_FROM_BROWSER.has(e.key) || (ctrl && 'soeizy'.includes(e.key.toLowerCase()))) e.preventDefault();
+  call('rw_key', code, ch, mods(e));
+});
+
+// Keep the map when the page goes away or out of sight.
+const keep = () => call('rw_shutdown');
+window.addEventListener('beforeunload', keep);
+window.addEventListener('pagehide', keep);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') keep(); });
+
+const bytes = Uint8Array.from(atob(WASM), c => c.charCodeAt(0));
+WebAssembly.instantiate(bytes, { env }).then(({ instance }) => {
+  ex = instance.exports;
+  memory = ex.memory;
+  window.rw = ex;
+  call('rw_init');
+  if (dead) return;
+  if (call('rw_frame', 0)) present();
+  fit();
+  askClaude();
+  window.rwReady = true;
+  requestAnimationFrame(tick);
+}, e => {
+  console.error('rustyworm3d could not start: ' + e);
+  foot.textContent = 'RustyWorm 3D could not start in this browser: ' + e.message;
+});
+}
+</script>
+</body>
+</html>

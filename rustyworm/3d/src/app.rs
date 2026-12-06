@@ -1634,6 +1634,29 @@ mod tests {
     }
 
     #[test]
+    fn far_off_mouse_positions_are_harmless() {
+        // A drag that leaves the window still reports where the mouse is
+        // (X11 while a button is held, the browser's window-wide handlers).
+        let (mut a, _) = app();
+        let m = Mods::default();
+        let (x, y) = at(&a, 3, 3);
+        let far = [(-40000, -40000), (40000, 40000), (-1, 5), (5, -1), (640, 400), (100000, -100000)];
+        for button in [Button::Left, Button::Middle, Button::Right] {
+            for &(fx, fy) in &far {
+                a.event(Event::Down { button, x: fx, y: fy, mods: m });
+                a.event(Event::Move { x: fx / 2, y: fy / 2 });
+                a.event(Event::Up { button, x: fx, y: fy, mods: m });
+                a.event(Event::Wheel { steps: 1, x: fx, y: fy, mods: m });
+                a.event(Event::Down { button, x, y, mods: m });
+                a.event(Event::Move { x: fx, y: fy });
+                a.event(Event::Up { button, x: fx, y: fy, mods: m });
+                a.draw();
+            }
+        }
+        assert_eq!(a.editor().map.block(3, 0, 3).is_some(), a.editor().map.block_count() > 0);
+    }
+
+    #[test]
     fn keys_turn_pan_zoom_and_frame() {
         let (mut a, _) = app();
         let home = at(&a, 3, 3);
