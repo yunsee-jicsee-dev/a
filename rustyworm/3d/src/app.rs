@@ -5,6 +5,7 @@
 use crate::camera::{CamMode, Follow, Orbit, FOV_DEG, FOV_STEP_DEG, MAX_FOV_DEG, MIN_FOV_DEG};
 use crate::dialog::{self, skipped_note, Act, Dialog, OpenItem, Pending};
 use crate::edit::{Brush, Editor, Outcome, Tool};
+use crate::world3d::ROBOT_VIEWS;
 use crate::font::{darken, fill, outline, text, text_width, CHAR_H, CHAR_W};
 use crate::map::{Map, SmellMode, Start, BLOCK_CM, DEFAULT_FLOOR, DEFAULT_SIZE, LAYERS, PALETTE_LEN};
 use crate::mapfile::{clean_name, from_text, to_text, valid_name};
@@ -271,10 +272,12 @@ struct Kept {
     dirty: bool,
     /// The view angle, in degrees.
     fov: Option<f32>,
+    /// The robot's sonar view angle, in degrees.
+    robot_view: Option<f64>,
 }
 
 /// Read the settings text (`preset N`, `file NAME` or `file -`, `dirty
-/// 0|1`, `fov DEGREES`); lines that make no sense are passed over.
+/// 0|1`, `fov DEGREES`, `robot_view DEGREES`); lines that make no sense are passed over.
 fn read_kept(text: &str) -> Kept {
     let mut k = Kept::default();
     for line in text.lines() {
@@ -283,6 +286,7 @@ fn read_kept(text: &str) -> Kept {
             ["file", "-"] => k.file = None,
             ["file", n] => k.file = valid_name(n).then(|| n.to_string()),
             ["dirty", d] => k.dirty = d == "1",
+            ["robot_view", v] => k.robot_view = v.parse::<f64>().ok().filter(|v| ROBOT_VIEWS.contains(v)),
             ["fov", f] => k.fov = f.parse::<f32>().ok().filter(|f| (MIN_FOV_DEG..=MAX_FOV_DEG).contains(f)),
             _ => {}
         }
@@ -337,7 +341,8 @@ impl App {
         };
         let (w, h, _) = PRESETS[preset];
         platform.set_title(&format!("RustyWorm 3D - {}", map.name));
-        let run = Run::new(&map);
+        let mut run = Run::new(&map);
+        run.body.view_deg = kept.robot_view.unwrap_or(0.0);
         let mut app = App {
             frame: Frame::new(w, h, platform.format()),
             orbit: Orbit::framing(map.width, map.depth),
@@ -446,7 +451,7 @@ impl App {
         let cam = self.cam();
         self.quads.clear();
         let map = &self.editor.map;
-        let beam = self.beam.then(|| self.run.body.sonar(map));
+        let beam = if self.beam { self.run.body.beam(map) } else { Vec::new() };
         let input = SceneInput { map, eaten: &self.run.eaten, body: Some(&self.run.body), beam, show_start: true, ghost: &self.ghost };
         build(&input, &mut self.quads);
         self.frame.render(&self.quads, &cam, self.platform.threads());
@@ -765,6 +770,12 @@ impl App {
                 let step = if matches!(c, '.' | '>') { FOV_STEP_DEG } else { -FOV_STEP_DEG };
                 self.fov = (self.fov + step).clamp(MIN_FOV_DEG, MAX_FOV_DEG);
                 self.say(&format!("view angle {}", self.fov));
+            }
+            'v' => {
+                let now = ROBOT_VIEWS.iter().position(|&v| v == self.run.body.view_deg);
+                let view = ROBOT_VIEWS[now.map_or(0, |i| (i + 1) % ROBOT_VIEWS.len())];
+                self.run.body.view_deg = view;
+                self.say(&format!("robot view {view}"));
             }
             ' ' if self.mode == Mode::Watch => self.paused = !self.paused,
             '+' | '=' => self.set_speed(self.speed * 2.0),
@@ -1150,7 +1161,7 @@ impl App {
     fn keep(&mut self) {
         self.unkept = None;
         let file = self.file_name.as_deref().unwrap_or("-");
-        let settings = format!("preset {}\nfile {file}\ndirty {}\nfov {}\n", self.preset + 1, u8::from(self.editor.dirty), self.fov);
+        let settings = format!("preset {}\nfile {file}\ndirty {}\nfov {}\nrobot_view {}\n", self.preset + 1, u8::from(self.editor.dirty), self.fov, self.run.body.view_deg);
         let written = self.platform.write_autosave(&to_text(&self.editor.map)).and_then(|()| self.platform.write_settings(&settings));
         if let Err(e) = written {
             let text = format!("can't autosave: {e}");
@@ -1795,6 +1806,29 @@ mod tests {
     }
 
     #[test]
+    fn v_cycles_the_robots_view_angle_and_a_reset_keeps_it() {
+        let (mut a, _) = app();
+        key(&mut a, Key::Char('v'));
+        assert_eq!(a.status(), "robot view 15");
+        key(&mut a, Key::Char('v'));
+        key(&mut a, Key::Char('r'));
+        assert_eq!(a.run.body.view_deg, 30.0);
+        for _ in 0..3 {
+            key(&mut a, Key::Char('v'));
+        }
+        assert_eq!(a.run.body.view_deg, 0.0);
+    }
+
+    #[test]
+    fn the_robots_view_angle_is_kept_for_the_next_start() {
+        let (mut a, store) = app();
+        key(&mut a, Key::Char('v'));
+        a.shutdown();
+        let b = App::new(Box::new(MemoryPlatform::shared(store)), opts_none());
+        assert_eq!(b.run.body.view_deg, 15.0);
+    }
+
+    #[test]
     fn the_view_angle_is_kept_for_the_next_start() {
         let (mut a, store) = app();
         let normal = spread(&a);
@@ -2053,7 +2087,7 @@ mod tests {
         assert!(text.starts_with(HEADER) && text.contains("name box-1\n") && text.contains("block 3 0 3 0\n"), "{text}");
         assert_eq!(s.title, "RustyWorm 3D - box-1");
         // The autosave follows, so a crash can't bring back older work.
-        assert_eq!(s.settings.as_deref(), Some("preset 3\nfile box-1\ndirty 0\nfov 55\n"));
+        assert_eq!(s.settings.as_deref(), Some("preset 3\nfile box-1\ndirty 0\nfov 55\nrobot_view 0\n"));
         assert_eq!(s.autosave.as_ref(), Some(text));
     }
 

@@ -54,7 +54,7 @@ pub struct SceneInput<'a> {
     pub eaten: &'a BTreeSet<(usize, usize)>,
     pub body: Option<&'a Body>,
     /// The sonar reading (cm) to draw as a beam from the robot's eyes.
-    pub beam: Option<f64>,
+    pub beam: Vec<(f32, f64)>,
     pub show_start: bool,
     pub ghost: &'a Ghost,
 }
@@ -166,8 +166,8 @@ pub fn build(input: &SceneInput, out: &mut Vec<Quad>) {
     if let Some(body) = input.body {
         let (bx, bz, h) = ((body.x / BLOCK_CM) as f32, (body.z / BLOCK_CM) as f32, body.heading as f32);
         robot(bx, bz, h, out);
-        if let Some(cm) = input.beam {
-            beam(out, bx, bz, h, cm);
+        for &(off, cm) in &input.beam {
+            beam(out, bx, bz, h + off, cm);
         }
     }
 
@@ -236,7 +236,7 @@ mod tests {
 
     fn count(m: &Map, eaten: &BTreeSet<(usize, usize)>) -> usize {
         let mut q = Vec::new();
-        build(&SceneInput { map: m, eaten, body: None, beam: None, show_start: false, ghost: &Ghost::None }, &mut q);
+        build(&SceneInput { map: m, eaten, body: None, beam: Vec::new(), show_start: false, ghost: &Ghost::None }, &mut q);
         q.len()
     }
 

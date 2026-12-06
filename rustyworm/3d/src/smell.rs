@@ -47,7 +47,7 @@ mod tests {
     use rustyworm::world::Motion;
 
     fn body_at(x: f64, z: f64, h_deg: f64) -> Body {
-        Body { x, z, heading: h_deg.to_radians(), motion: Motion::Stop, speed: 150, odometer: 0.0, bumps: 0 }
+        Body { x, z, heading: h_deg.to_radians(), motion: Motion::Stop, speed: 150, odometer: 0.0, bumps: 0, view_deg: 0.0 }
     }
 
     #[test]

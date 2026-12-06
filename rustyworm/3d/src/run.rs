@@ -40,7 +40,9 @@ impl Run {
     /// Back to the start: the robot on its start cell, every food back, a
     /// fresh brain.
     pub fn reset(&mut self, map: &Map) {
+        let view = self.body.view_deg;
         *self = Run::new(map);
+        self.body.view_deg = view;
     }
 
     /// Play the run forward by `sim_seconds`. The result is the same however

@@ -22,13 +22,19 @@ pub struct Body {
     pub speed: u32,
     pub odometer: f64,
     pub bumps: u64,
+    /// The sonar's view angle in degrees: 0 is one straight line; wider
+    /// hears the nearest thing anywhere in that cone.
+    pub view_deg: f64,
 }
+
+/// The view angles `V` steps through, in degrees.
+pub const ROBOT_VIEWS: [f64; 5] = [0.0, 15.0, 30.0, 60.0, 90.0];
 
 impl Body {
     /// Standing still on the map's start, with the terminal version's speed.
     pub fn at_start(map: &Map) -> Body {
         let (x, z) = map.start_cm();
-        Body { x, z, heading: map.start_heading(), motion: Motion::Stop, speed: 120, odometer: 0.0, bumps: 0 }
+        Body { x, z, heading: map.start_heading(), motion: Motion::Stop, speed: 120, odometer: 0.0, bumps: 0, view_deg: 0.0 }
     }
 
     pub fn forward(&self) -> (f64, f64) {
@@ -36,9 +42,34 @@ impl Body {
     }
 
     /// Distance (cm) from the front of the robot to the first layer-0 block
-    /// or map edge straight ahead; SONAR_MAX if nothing is in range.
+    /// or map edge within the view angle; SONAR_MAX if nothing is in range.
     pub fn sonar(&self, map: &Map) -> f64 {
-        let (fx, fz) = self.forward();
+        self.view_rays().map(|a| self.ray(map, a)).fold(SONAR_MAX, f64::min)
+    }
+
+    /// The beam to draw, each line as (angle from the heading, cm): the
+    /// reading straight ahead and, with a view angle, the cone's two edges.
+    pub fn beam(&self, map: &Map) -> Vec<(f32, f64)> {
+        let mut lines = vec![(0.0, self.sonar(map))];
+        if self.view_deg > 0.0 {
+            let half = (self.view_deg / 2.0).to_radians();
+            lines.extend([-half, half].map(|a| (a as f32, self.ray(map, a))));
+        }
+        lines
+    }
+
+    /// The angles (radians from the heading) the sonar listens along: one,
+    /// or about one every 2.5 degrees across the view, at most 9 a side.
+    fn view_rays(&self) -> impl Iterator<Item = f64> {
+        let half = self.view_deg / 2.0;
+        let n = (half / 2.5).ceil().min(9.0) as i32;
+        (-n..=n).map(move |i| if n == 0 { 0.0 } else { (half * i as f64 / n as f64).to_radians() })
+    }
+
+    /// Distance (cm) along one ray, `angle` radians from the heading.
+    fn ray(&self, map: &Map, angle: f64) -> f64 {
+        let h = self.heading + angle;
+        let (fx, fz) = (h.cos(), -h.sin());
         let mut d = 0.0;
         while d < SONAR_MAX {
             let px = self.x + fx * (ROBOT_RADIUS + d);
@@ -142,7 +173,7 @@ mod tests {
     }
 
     fn body_at(x: f64, z: f64, h_deg: f64) -> Body {
-        Body { x, z, heading: h_deg.to_radians(), motion: Motion::Stop, speed: 150, odometer: 0.0, bumps: 0 }
+        Body { x, z, heading: h_deg.to_radians(), motion: Motion::Stop, speed: 150, odometer: 0.0, bumps: 0, view_deg: 0.0 }
     }
 
     #[test]
@@ -150,6 +181,18 @@ mod tests {
         let mut m = room(24);
         m.set_block(10, 0, 5, Some(0));
         assert!((body_at(110.0, 110.0, 0.0).sonar(&m) - 80.0).abs() <= 1.0);
+    }
+
+    #[test]
+    fn a_wider_view_hears_a_block_off_to_the_side() {
+        let mut m = room(24);
+        m.set_block(10, 0, 7, Some(0));
+        let mut b = body_at(110.0, 110.0, 0.0);
+        let straight = b.sonar(&m);
+        b.view_deg = 15.0;
+        assert_eq!(b.sonar(&m), straight, "15 degrees is too narrow to reach it");
+        b.view_deg = 60.0;
+        assert!(b.sonar(&m) < straight - 50.0, "{straight} {}", b.sonar(&m));
     }
 
     #[test]

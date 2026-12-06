@@ -309,13 +309,13 @@ const HELP: [(&str, &str); 32] = [
     ("[ ]", "block colour"),
     ("C", "follow camera"),
     ("B", "sonar beam"),
-    (", .", "view angle"),
+    (", .", "camera angle"),
+    ("V", "robot view"),
     ("Space", "pause (watch)"),
     ("+ -", "speed (watch)"),
     ("R", "back to start"),
     ("arrows", "turn camera"),
     ("Sh+arrows", "slide camera"),
-    ("PgUp PgDn", "zoom"),
     ("Home", "whole map"),
     ("H F1", "this help"),
     ("Esc", "cancel"),
@@ -326,7 +326,7 @@ const HELP: [(&str, &str); 32] = [
     ("Sh+L drag", "erase an area"),
     ("R drag", "turn camera"),
     ("mid drag", "slide camera"),
-    ("wheel", "zoom"),
+    ("wheel", "zoom, PgUp/Dn"),
 ];
 
 /// The help screen's lines, every key and mouse action. The quit key only
