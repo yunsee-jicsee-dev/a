@@ -156,7 +156,8 @@ function check(ok, what) {
     await browser.close();
   }
   if (!problems.length) {
-    // 12. Where the browser keeps nothing, the page says so and still works.
+    // 12. Where the browser keeps nothing, the page says so, a save keeps the
+    // map for this visit but leaves it unsaved, and closing the page asks.
     const browser2 = await chromium.launch();
     try {
       const page = await (await browser2.newContext()).newPage();
@@ -172,7 +173,11 @@ function check(ok, what) {
       await page.keyboard.type('x');
       await page.keyboard.press('Enter');
       await page.waitForTimeout(150);
-      check((await page.evaluate(() => window.rw.rw_debug_dirty())) === 0, 'without storage a save still works for this visit');
+      check((await page.evaluate(() => window.rw.rw_debug_dirty())) === 1, 'without storage a save keeps the map for this visit and leaves it unsaved');
+      const asked = new Promise(resolve => page.once('dialog', d => { resolve(d.type()); d.dismiss().catch(() => {}); }));
+      await page.close({ runBeforeUnload: true });
+      const kind = await Promise.race([asked, new Promise(r => setTimeout(() => r('no question'), 5000))]);
+      check(kind === 'beforeunload', 'without storage, closing the page asks first (' + kind + ')');
 
       // 13. In a frame without claude.ai the map text is copied or shown.
       const frame_page = path.join(out, 'framed.html');

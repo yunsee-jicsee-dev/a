@@ -30,6 +30,7 @@ mod js {
         fn js_storage_keys(prefix: *const u8, prefix_len: u32) -> i32;
         fn js_take(dst: *mut u8);
         fn js_storage_set(key: *const u8, key_len: u32, val: *const u8, val_len: u32) -> i32;
+        fn js_storage_kept() -> i32;
         fn js_export(name: *const u8, name_len: u32, text: *const u8, text_len: u32) -> i32;
         fn js_import();
         fn js_set_title(p: *const u8, len: u32);
@@ -61,6 +62,13 @@ mod js {
             0 => Ok(()),
             _ => Err(STORAGE_FAILED.to_string()),
         }
+    }
+
+    /// Whether what is stored lasts after the page closes (1), or only for
+    /// this visit (0).
+    pub fn storage_kept() -> bool {
+        // SAFETY: no arguments.
+        unsafe { js_storage_kept() != 0 }
     }
 
     pub fn export(name: &str, text: &str) -> i32 {
@@ -96,6 +104,8 @@ pub mod js {
     pub struct Page {
         pub storage: BTreeMap<String, String>,
         pub fail_writes: bool,
+        /// Storage lasts only for this visit, like a browser that blocks it.
+        pub keeps_nothing: bool,
         /// What `js_export` answers: how the map was handed over.
         pub export_route: i32,
         pub exported: Vec<(String, String)>,
@@ -128,6 +138,10 @@ pub mod js {
             p.storage.insert(key.to_string(), val.to_string());
             Ok(())
         })
+    }
+
+    pub fn storage_kept() -> bool {
+        page(|p| !p.keeps_nothing)
     }
 
     pub fn export(name: &str, text: &str) -> i32 {
@@ -177,6 +191,9 @@ impl Platform for WebPlatform {
     }
     fn write_settings(&mut self, text: &str) -> Result<(), String> {
         js::storage_set(SETTINGS_KEY, text)
+    }
+    fn keeps(&self) -> bool {
+        js::storage_kept()
     }
     fn export(&mut self, name: &str, text: &str) -> String {
         export_message(name, js::export(name, text))
@@ -383,6 +400,13 @@ pub extern "C" fn rw_debug_run_time() -> f64 {
 
 #[no_mangle]
 pub extern "C" fn rw_debug_dirty() -> u32 {
+    rw_unsaved()
+}
+
+/// 1 while the map has changes nothing keeps; where the browser keeps
+/// nothing, the page asks before it closes.
+#[no_mangle]
+pub extern "C" fn rw_unsaved() -> u32 {
     with_app(|a| u32::from(a.editor().dirty)).unwrap_or(0)
 }
 
@@ -412,6 +436,13 @@ mod tests {
         assert_eq!(mods_from(3), Mods { shift: true, ctrl: true });
         assert_eq!(mods_from(2), Mods { shift: false, ctrl: true });
         assert_eq!((button_from(0), button_from(2), button_from(3)), (Some(Button::Left), Some(Button::Right), None));
+    }
+
+    #[test]
+    fn a_browser_that_keeps_nothing_is_reported() {
+        assert!(WebPlatform.keeps());
+        page(|pg| pg.keeps_nothing = true);
+        assert!(!WebPlatform.keeps());
     }
 
     #[test]
@@ -466,6 +497,7 @@ mod tests {
         rw_mouse(2, 0, x, y, 0);
         assert!(rw_debug_block(3, 0, 3) >= 0);
         assert_eq!(rw_debug_dirty(), 1);
+        assert_eq!(rw_unsaved(), 1);
         rw_key(1, 0, 0);
         assert_eq!(rw_debug_mode(), 1);
         rw_frame(0.25);

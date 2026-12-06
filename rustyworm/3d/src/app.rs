@@ -1029,12 +1029,19 @@ impl App {
         map.name = name.to_string();
         match self.platform.write_map(name, &to_text(&map)) {
             Ok(()) => {
+                // Where nothing lasts past this page, the map stays unsaved:
+                // only an export keeps it.
+                let lasts = self.platform.keeps();
                 self.editor.map.name = name.to_string();
-                self.editor.dirty = false;
+                self.editor.dirty = !lasts;
                 self.file_name = Some(name.to_string());
                 self.set_title();
                 self.keep();
-                self.say(&format!("saved {name}"));
+                if lasts {
+                    self.say(&format!("saved {name}"));
+                } else {
+                    self.say(&format!("kept {name} until this page closes - press Ctrl+E to export it"));
+                }
                 if let Some(then) = then {
                     self.proceed(then);
                 }
@@ -2186,6 +2193,26 @@ mod tests {
         assert!(a.editor().dirty);
         assert_eq!((a.file_name.as_deref(), a.editor().map.name.as_str()), (None, "t"));
         assert!(store.borrow().maps.is_empty());
+    }
+
+    #[test]
+    fn a_save_that_lasts_only_this_visit_stays_unsaved() {
+        let (mut a, store) = app();
+        store.borrow_mut().keeps_nothing = true;
+        place(&mut a, 3, 3);
+        ctrl(&mut a, 's', false);
+        typ(&mut a, "x");
+        key(&mut a, Key::Enter);
+        assert_eq!(a.status(), "kept x until this page closes - press Ctrl+E to export it");
+        assert!(a.editor().dirty, "nothing lasts, so the map is still unsaved");
+        assert!(a.top_line(1000).contains("x*"), "{}", a.top_line(1000));
+        assert!(store.borrow().maps.contains_key("x"), "it can be opened again on this visit");
+        // The next Ctrl+S keeps it again under the same name, without asking.
+        place(&mut a, 4, 4);
+        ctrl(&mut a, 's', false);
+        assert!(matches!(a.dialog(), Dialog::None), "{:?}", a.dialog());
+        assert!(a.editor().dirty);
+        assert!(store.borrow().maps["x"].contains("block 4 0 4"), "{}", store.borrow().maps["x"]);
     }
 
     #[test]

@@ -62,8 +62,15 @@ try {
   foot.textContent = 'Build with the mouse, Tab to release the robot, H for help. This browser keeps nothing for this page: press Ctrl+E to export the maps you want to keep.';
 }
 const mem = new Map();
+let memMaps = false; // a map was kept in memory on this visit
 const get = k => { try { return store ? store.getItem(k) : (mem.has(k) ? mem.get(k) : null); } catch (e) { return null; } };
-const set = (k, v) => { try { if (store) store.setItem(k, v); else mem.set(k, v); return 0; } catch (e) { return 1; } };
+const set = (k, v) => {
+  try {
+    if (store) store.setItem(k, v);
+    else { mem.set(k, v); if (k.startsWith('rustyworm3d/map/')) memMaps = true; }
+    return 0;
+  } catch (e) { return 1; }
+};
 function keys(prefix) {
   const out = [];
   try {
@@ -144,6 +151,7 @@ const env = {
   js_storage_keys: (p, n) => hold(keys(text(p, n)).join('\n')),
   js_take: dst => { if (held) new Uint8Array(memory.buffer, dst, held.length).set(held); held = null; },
   js_storage_set: (k, kn, v, vn) => set(text(k, kn), text(v, vn)),
+  js_storage_kept: () => store ? 1 : 0,
   js_export: (n, nn, m, mn) => exportMap(text(n, nn), text(m, mn)),
   js_import: () => { fileInput.value = ''; fileInput.click(); },
   js_set_title: (p, n) => { document.title = text(p, n); },
@@ -275,7 +283,12 @@ window.addEventListener('keydown', e => {
 
 // Keep the map when the page goes away or out of sight.
 const keep = () => call('rw_shutdown');
-window.addEventListener('beforeunload', keep);
+// Where the browser keeps nothing, closing the page loses the maps: ask
+// first (where the browser lets a page ask).
+window.addEventListener('beforeunload', e => {
+  keep();
+  if (!store && (memMaps || call('rw_unsaved'))) { e.preventDefault(); e.returnValue = ''; }
+});
 window.addEventListener('pagehide', keep);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') keep(); });
 

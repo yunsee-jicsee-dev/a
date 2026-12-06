@@ -32,6 +32,11 @@ pub trait Platform {
     fn format(&self) -> PixelFormat {
         PixelFormat::XRGB
     }
+    /// Whether what is written is still there after the program or page
+    /// closes: false in a browser that keeps nothing for the page.
+    fn keeps(&self) -> bool {
+        true
+    }
 }
 
 /// Everything a `MemoryPlatform` keeps, shared so a test can look inside.
@@ -46,6 +51,9 @@ pub struct MemoryStore {
     pub log: Vec<String>,
     /// Makes every write fail, like a full disk.
     pub fail_writes: bool,
+    /// Writes last only until the program closes, like a browser that
+    /// keeps nothing for the page.
+    pub keeps_nothing: bool,
 }
 
 /// A platform that keeps everything in memory: for tests.
@@ -130,6 +138,9 @@ impl Platform for MemoryPlatform {
     }
     fn format(&self) -> PixelFormat {
         self.format
+    }
+    fn keeps(&self) -> bool {
+        !self.store.borrow().keeps_nothing
     }
 }
 
