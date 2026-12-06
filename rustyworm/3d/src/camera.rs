@@ -5,6 +5,10 @@ use crate::math::{v3, V3};
 
 /// The vertical field of view of every camera.
 pub const FOV_DEG: f32 = 55.0;
+/// The view angle `,` and `.` set: MIN_FOV_DEG to MAX_FOV_DEG, FOV_STEP_DEG at a time.
+pub const MIN_FOV_DEG: f32 = 30.0;
+pub const MAX_FOV_DEG: f32 = 90.0;
+pub const FOV_STEP_DEG: f32 = 5.0;
 const MIN_PITCH_DEG: f32 = 10.0;
 const MAX_PITCH_DEG: f32 = 89.0;
 const MIN_DIST: f32 = 3.0;

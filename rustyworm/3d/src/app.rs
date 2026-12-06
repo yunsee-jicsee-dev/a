@@ -2,7 +2,7 @@
 //! panels, driven by events from a front-end (the Pi's window or the web
 //! page), which shows the frames it draws.
 
-use crate::camera::{CamMode, Follow, Orbit, FOV_DEG};
+use crate::camera::{CamMode, Follow, Orbit, FOV_DEG, FOV_STEP_DEG, MAX_FOV_DEG, MIN_FOV_DEG};
 use crate::dialog::{self, skipped_note, Act, Dialog, OpenItem, Pending};
 use crate::edit::{Brush, Editor, Outcome, Tool};
 use crate::font::{darken, fill, outline, text, text_width, CHAR_H, CHAR_W};
@@ -184,6 +184,8 @@ pub struct App {
     follow: Follow,
     cam_mode: CamMode,
     beam: bool,
+    /// The camera's view angle in degrees: `,` narrows it, `.` widens it.
+    fov: f32,
     drag: Drag,
     ghost: Ghost,
     /// Where the mouse was last seen.
@@ -267,10 +269,12 @@ struct Kept {
     preset: Option<usize>,
     file: Option<String>,
     dirty: bool,
+    /// The view angle, in degrees.
+    fov: Option<f32>,
 }
 
 /// Read the settings text (`preset N`, `file NAME` or `file -`, `dirty
-/// 0|1`); lines that make no sense are passed over.
+/// 0|1`, `fov DEGREES`); lines that make no sense are passed over.
 fn read_kept(text: &str) -> Kept {
     let mut k = Kept::default();
     for line in text.lines() {
@@ -279,6 +283,7 @@ fn read_kept(text: &str) -> Kept {
             ["file", "-"] => k.file = None,
             ["file", n] => k.file = valid_name(n).then(|| n.to_string()),
             ["dirty", d] => k.dirty = d == "1",
+            ["fov", f] => k.fov = f.parse::<f32>().ok().filter(|f| (MIN_FOV_DEG..=MAX_FOV_DEG).contains(f)),
             _ => {}
         }
     }
@@ -346,6 +351,7 @@ impl App {
             brush: Brush { tool: Tool::Block, colour: 0, height: 1 },
             cam_mode: CamMode::Orbit,
             beam: true,
+            fov: kept.fov.unwrap_or(FOV_DEG),
             drag: Drag::None,
             ghost: Ghost::None,
             mouse: None,
@@ -519,9 +525,9 @@ impl App {
             CamMode::Orbit => {
                 let m = &self.editor.map;
                 let diag = (m.width as f32).hypot(m.depth as f32);
-                Cam::look(self.orbit.eye(), self.orbit.target, FOV_DEG, w, h).centred(cx, cy).fog(self.orbit.dist, diag + 10.0)
+                Cam::look(self.orbit.eye(), self.orbit.target, self.fov, w, h).centred(cx, cy).fog(self.orbit.dist, diag + 10.0)
             }
-            CamMode::Follow => Cam::look(self.follow.eye, self.follow.target, FOV_DEG, w, h).centred(cx, cy),
+            CamMode::Follow => Cam::look(self.follow.eye, self.follow.target, self.fov, w, h).centred(cx, cy),
         }
     }
 
@@ -754,6 +760,11 @@ impl App {
             'b' => {
                 self.beam = !self.beam;
                 self.say(if self.beam { "sonar beam on" } else { "sonar beam off" });
+            }
+            ',' | '<' | '.' | '>' => {
+                let step = if matches!(c, '.' | '>') { FOV_STEP_DEG } else { -FOV_STEP_DEG };
+                self.fov = (self.fov + step).clamp(MIN_FOV_DEG, MAX_FOV_DEG);
+                self.say(&format!("view angle {}", self.fov));
             }
             ' ' if self.mode == Mode::Watch => self.paused = !self.paused,
             '+' | '=' => self.set_speed(self.speed * 2.0),
@@ -1139,7 +1150,7 @@ impl App {
     fn keep(&mut self) {
         self.unkept = None;
         let file = self.file_name.as_deref().unwrap_or("-");
-        let settings = format!("preset {}\nfile {file}\ndirty {}\n", self.preset + 1, u8::from(self.editor.dirty));
+        let settings = format!("preset {}\nfile {file}\ndirty {}\nfov {}\n", self.preset + 1, u8::from(self.editor.dirty), self.fov);
         let written = self.platform.write_autosave(&to_text(&self.editor.map)).and_then(|()| self.platform.write_settings(&settings));
         if let Err(e) = written {
             let text = format!("can't autosave: {e}");
@@ -1759,6 +1770,40 @@ mod tests {
         assert_eq!(a.brush().colour, 1);
     }
 
+    /// How far apart the map's corner and middle are on screen.
+    fn spread(a: &App) -> i32 {
+        let (e, c) = (a.cell_to_screen(23.5, 0.0, 23.5).unwrap(), a.cell_to_screen(12.0, 0.0, 12.0).unwrap());
+        (e.0 - c.0).abs() + (e.1 - c.1).abs()
+    }
+
+    #[test]
+    fn view_angle_keys_widen_and_narrow_the_view() {
+        let (mut a, _) = app();
+        let normal = spread(&a);
+        key(&mut a, Key::Char('.'));
+        assert!(spread(&a) < normal, "a wider view shows the map smaller");
+        assert_eq!(a.status(), "view angle 60");
+        for _ in 0..20 {
+            key(&mut a, Key::Char('.'));
+        }
+        assert_eq!(a.status(), "view angle 90");
+        for _ in 0..20 {
+            key(&mut a, Key::Char(','));
+        }
+        assert_eq!(a.status(), "view angle 30");
+        assert!(spread(&a) > normal);
+    }
+
+    #[test]
+    fn the_view_angle_is_kept_for_the_next_start() {
+        let (mut a, store) = app();
+        let normal = spread(&a);
+        key(&mut a, Key::Char(','));
+        a.shutdown();
+        let b = App::new(Box::new(MemoryPlatform::shared(store)), opts_none());
+        assert!(spread(&b) > normal, "the narrower view comes back");
+    }
+
     #[test]
     fn quit_needs_a_platform_that_can() {
         let (mut a, _) = app();
@@ -2008,7 +2053,7 @@ mod tests {
         assert!(text.starts_with(HEADER) && text.contains("name box-1\n") && text.contains("block 3 0 3 0\n"), "{text}");
         assert_eq!(s.title, "RustyWorm 3D - box-1");
         // The autosave follows, so a crash can't bring back older work.
-        assert_eq!(s.settings.as_deref(), Some("preset 3\nfile box-1\ndirty 0\n"));
+        assert_eq!(s.settings.as_deref(), Some("preset 3\nfile box-1\ndirty 0\nfov 55\n"));
         assert_eq!(s.autosave.as_ref(), Some(text));
     }
 

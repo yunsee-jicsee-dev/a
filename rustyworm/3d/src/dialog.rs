@@ -294,7 +294,7 @@ impl Dialog {
 
 /// Every key and mouse action: the key (at most 9 characters) and what it
 /// does (at most 14), so two columns fit the smallest picture.
-const HELP: [(&str, &str); 31] = [
+const HELP: [(&str, &str); 32] = [
     ("Tab", "build / watch"),
     ("1-6", "picture size"),
     ("Ctrl+Z", "undo"),
@@ -309,6 +309,7 @@ const HELP: [(&str, &str); 31] = [
     ("[ ]", "block colour"),
     ("C", "follow camera"),
     ("B", "sonar beam"),
+    (", .", "view angle"),
     ("Space", "pause (watch)"),
     ("+ -", "speed (watch)"),
     ("R", "back to start"),
