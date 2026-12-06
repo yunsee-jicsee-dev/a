@@ -16,4 +16,5 @@ panic = "unwind"
 strip = true
 
 [workspace]
+members = ["3d"]
 exclude = ["spike3d"]

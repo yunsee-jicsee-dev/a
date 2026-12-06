@@ -1,0 +1,10 @@
+[package]
+name = "rustyworm3d"
+version = "0.1.0"
+edition = "2021"
+description = "RustyWorm in 3D: build block maps and watch the connectome drive the robot"
+license = "GPL-2.0-only"
+publish = false
+
+[dependencies]
+rustyworm = { path = ".." }
