@@ -3,4 +3,7 @@
 
 pub mod map;
 pub mod mapfile;
+pub mod run;
 pub mod samples;
+pub mod smell;
+pub mod world3d;
