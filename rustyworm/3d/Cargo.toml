@@ -1,0 +1,20 @@
+[package]
+name = "rustyworm3d"
+version = "0.1.0"
+edition = "2021"
+description = "RustyWorm in 3D: build block maps and watch the connectome drive the robot"
+license = "GPL-2.0-only"
+publish = false
+
+[dependencies]
+rustyworm = { path = ".." }
+
+# The Pi's window. Only the binary uses it; the library stays free of it so
+# the web build never sees X11.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+x11rb = "0.14"
+
+# xpoke (an example) fakes mouse and keys with XTEST; the shipped binary
+# does not need that extension.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+x11rb = { version = "0.14", features = ["xtest"] }

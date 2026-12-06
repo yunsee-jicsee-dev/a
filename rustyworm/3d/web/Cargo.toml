@@ -1,0 +1,13 @@
+[package]
+name = "rustyworm3d-web"
+version = "0.1.0"
+edition = "2021"
+description = "RustyWorm 3D in a web page: the app compiled to WebAssembly"
+license = "GPL-2.0-only"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+rustyworm3d = { path = ".." }

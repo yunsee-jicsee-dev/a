@@ -1,0 +1,60 @@
+rustyworm-map 1
+# A hedge maze with paths two or three blocks wide.
+# The food waits in the far corner.
+name maze
+size 16 16
+floor 13 9
+smell left-right
+start 1 1 0
+food 14 14
+block 3 0 0 3
+block 3 0 1 3
+block 3 0 2 3
+block 3 0 3 3
+block 4 0 3 3
+block 5 0 3 3
+block 6 0 3 3
+block 9 0 3 3
+block 10 0 3 3
+block 11 0 3 3
+block 12 0 3 3
+block 13 0 3 3
+block 14 0 3 3
+block 15 0 3 3
+block 6 0 4 3
+block 6 0 5 3
+block 0 0 6 3
+block 1 0 6 3
+block 2 0 6 3
+block 3 0 6 3
+block 6 0 6 3
+block 9 0 6 3
+block 10 0 6 3
+block 11 0 6 3
+block 12 0 6 3
+block 3 0 7 3
+block 6 0 7 3
+block 9 0 7 3
+block 3 0 8 3
+block 6 0 8 3
+block 9 0 8 3
+block 3 0 9 3
+block 6 0 9 3
+block 7 0 9 3
+block 8 0 9 3
+block 9 0 9 3
+block 12 0 9 3
+block 3 0 10 3
+block 12 0 10 3
+block 3 0 11 3
+block 12 0 11 3
+block 3 0 12 3
+block 4 0 12 3
+block 5 0 12 3
+block 6 0 12 3
+block 7 0 12 3
+block 8 0 12 3
+block 9 0 12 3
+block 10 0 12 3
+block 11 0 12 3
+block 12 0 12 3

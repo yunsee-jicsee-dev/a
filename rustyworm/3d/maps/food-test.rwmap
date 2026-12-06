@@ -1,0 +1,7 @@
+rustyworm-map 1
+# The smell experiment: an empty room and one piece of food 2 m ahead.
+name food-test
+size 20 12
+smell left-right
+start 3 6 0
+food 13 6
