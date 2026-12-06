@@ -1,8 +1,11 @@
 //! RustyWorm 3D: the connectome robot in a world of blocks that people build.
 //! Everything except the window lives here, shared by the Pi and web versions.
 
+pub mod font;
 pub mod map;
 pub mod mapfile;
+pub mod math;
+pub mod render;
 pub mod run;
 pub mod samples;
 pub mod smell;
