@@ -233,22 +233,35 @@ function at(e) {
   return [Math.floor((e.clientX - r.left) * canvas.width / r.width), Math.floor((e.clientY - r.top) * canvas.height / r.height)];
 }
 const mods = e => (e.shiftKey ? 1 : 0) | (e.ctrlKey || e.metaKey ? 2 : 0);
+// Buttons pressed on the canvas and not yet released: only their releases
+// reach the app, wherever they happen.
+let pressed = 0;
+let pointer = [0, 0];
 canvas.addEventListener('mousedown', e => {
   e.preventDefault();
   canvas.focus();
-  const [x, y] = at(e);
+  const [x, y] = pointer = at(e);
+  pressed |= 1 << e.button;
   call('rw_mouse', 1, e.button, x, y, mods(e));
 }, { passive: false });
 window.addEventListener('mousemove', e => {
   if (e.target === canvas) e.preventDefault();
-  const [x, y] = at(e);
-  call('rw_mouse', 0, 0, x, y, 0);
+  const [x, y] = pointer = at(e);
+  call('rw_mouse', 0, e.buttons, x, y, 0);
 }, { passive: false });
 window.addEventListener('mouseup', e => {
   if (e.target === canvas) e.preventDefault();
-  const [x, y] = at(e);
+  if (!(pressed & (1 << e.button))) return;
+  pressed &= ~(1 << e.button);
+  const [x, y] = pointer = at(e);
   call('rw_mouse', 2, e.button, x, y, mods(e));
 }, { passive: false });
+// Focus gone mid-drag: the release may never come, so the drag ends here.
+window.addEventListener('blur', () => {
+  if (!pressed) return;
+  pressed = 0;
+  call('rw_mouse', 0, 0, pointer[0], pointer[1], 0);
+});
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 let wheel = 0;
 canvas.addEventListener('wheel', e => {

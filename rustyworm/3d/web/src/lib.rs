@@ -4,7 +4,7 @@
 //!
 //! Off the web (for `cargo test`), a stand-in plays the page's part.
 
-use rustyworm3d::app::{App, Button, Event, Key, Mode, Mods, Options};
+use rustyworm3d::app::{App, Button, Event, Held, Key, Mode, Mods, Options};
 use rustyworm3d::dialog::Dialog;
 use rustyworm3d::mapfile::valid_name;
 use rustyworm3d::platform::Platform;
@@ -267,6 +267,11 @@ fn button_from(b: u32) -> Option<Button> {
     }
 }
 
+/// The DOM's `buttons` during a move: bit 0 left, bit 1 right, bit 2 middle.
+fn held_from(buttons: u32) -> Held {
+    Held { left: buttons & 1 != 0, middle: buttons & 4 != 0, right: buttons & 2 != 0 }
+}
+
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
     /// The last picture drawn: where its pixels are, and its size.
@@ -321,13 +326,13 @@ pub extern "C" fn rw_height() -> u32 {
     PICTURE.with(|p| p.get().2)
 }
 
-/// kind 0 move, 1 press, 2 release; button 0 left, 1 middle, 2 right.
-/// Positions are picture pixels.
+/// kind 0 move, 1 press, 2 release; button 0 left, 1 middle, 2 right,
+/// except for a move: the DOM's `buttons` held. Positions are picture pixels.
 #[no_mangle]
 pub extern "C" fn rw_mouse(kind: u32, button: u32, x: i32, y: i32, mods: u32) {
     let mods = mods_from(mods);
     match (kind, button_from(button)) {
-        (0, _) => send(Event::Move { x, y }),
+        (0, _) => send(Event::Move { x, y, held: held_from(button) }),
         (1, Some(button)) => send(Event::Down { button, x, y, mods }),
         (2, Some(button)) => send(Event::Up { button, x, y, mods }),
         _ => {}
@@ -436,6 +441,11 @@ mod tests {
         assert_eq!(mods_from(3), Mods { shift: true, ctrl: true });
         assert_eq!(mods_from(2), Mods { shift: false, ctrl: true });
         assert_eq!((button_from(0), button_from(2), button_from(3)), (Some(Button::Left), Some(Button::Right), None));
+        assert_eq!(held_from(0), Held::NONE);
+        assert_eq!(held_from(1), Held::only(Button::Left));
+        assert_eq!(held_from(2), Held::only(Button::Right));
+        assert_eq!(held_from(4), Held::only(Button::Middle));
+        assert_eq!(held_from(5 | 8), Held { left: true, middle: true, right: false });
     }
 
     #[test]

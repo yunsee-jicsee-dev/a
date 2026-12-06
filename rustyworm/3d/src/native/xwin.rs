@@ -1,7 +1,7 @@
 //! The Pi's window: an X11 window the frames are sent to, and the
 //! keyboard and mouse events that come back.
 
-use rustyworm3d::app::{Button, Event, Key, Mods};
+use rustyworm3d::app::{Button, Event, Held, Key, Mods};
 use rustyworm3d::render::PixelFormat;
 use std::fmt::Display;
 use x11rb::connection::{Connection, RequestConnection};
@@ -183,7 +183,7 @@ impl Xwin {
                     None => continue,
                 },
                 XEvent::MotionNotify(m) => {
-                    let e = Event::Move { x: m.event_x as i32 / s, y: m.event_y as i32 / s };
+                    let e = Event::Move { x: m.event_x as i32 / s, y: m.event_y as i32 / s, held: held_from_state(u16::from(m.state)) };
                     if matches!(out.last(), Some(Event::Move { .. })) {
                         out.pop();
                     }
@@ -235,6 +235,12 @@ fn button(detail: u8) -> Option<Button> {
 
 /// The key for a key code's keysyms (`keysyms[1]` is the shifted one), or
 /// None for keys the app does not use (Shift itself, for one).
+/// The buttons a motion event says are held (its state's Button1-3 bits).
+pub fn held_from_state(state: u16) -> Held {
+    let has = |b: KeyButMask| state & u16::from(b) != 0;
+    Held { left: has(KeyButMask::BUTTON1), middle: has(KeyButMask::BUTTON2), right: has(KeyButMask::BUTTON3) }
+}
+
 pub fn translate_key(keysyms: &[u32], shift: bool) -> Option<Key> {
     let base = *keysyms.first()?;
     let sym = match keysyms.get(1) {
@@ -282,5 +288,16 @@ mod tests {
         assert_eq!(translate_key(&[0xffab], false), Some(Key::Char('+')));
         assert_eq!(translate_key(&[0xff8d], false), Some(Key::Enter));
         assert_eq!(translate_key(&[0xffbe], false), Some(Key::F1));
+    }
+
+    #[test]
+    fn motion_says_which_buttons_are_held() {
+        let (b1, b2, b3) = (u16::from(KeyButMask::BUTTON1), u16::from(KeyButMask::BUTTON2), u16::from(KeyButMask::BUTTON3));
+        assert_eq!(held_from_state(0), Held::NONE);
+        assert_eq!(held_from_state(b1), Held::only(Button::Left));
+        assert_eq!(held_from_state(b2 | u16::from(KeyButMask::SHIFT)), Held::only(Button::Middle));
+        assert_eq!(held_from_state(b1 | b3), Held { left: true, middle: false, right: true });
+        // The wheel's buttons are not held buttons.
+        assert_eq!(held_from_state(u16::from(KeyButMask::BUTTON4)), Held::NONE);
     }
 }

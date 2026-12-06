@@ -62,6 +62,35 @@ function check(ok, what) {
     check((await rw('rw_debug_block', 3, 0, 3)) >= 0, 'the click placed a block on (3,3)');
     check((await rw('rw_debug_dirty')) === 1, 'the map is marked unsaved');
 
+    // 2b. A drag whose release never comes (the window lost focus) ends
+    // without an edit, and a release that did not start on the canvas does
+    // nothing.
+    {
+      const snap = async () => {
+        const got = [];
+        for (let x = 4; x <= 7; x++) for (let z = 4; z <= 7; z++) for (let l = 0; l < 2; l++) got.push(await rw('rw_debug_block', x, l, z));
+        return got.join(',');
+      };
+      const point = async (x, z) => {
+        const q = await rw('rw_debug_project', x + 0.5, 0, z + 0.5);
+        return [box.x + ((q >>> 16) + 0.5) * box.sx, box.y + ((q & 0xffff) + 0.5) * box.sy];
+      };
+      const before = await snap();
+      const ends = [await point(4, 4), await point(7, 7)];
+      await page.evaluate(([a, b]) => {
+        const c = document.querySelector('canvas');
+        const fire = (target, type, at, buttons) =>
+          target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: at[0], clientY: at[1], button: 0, buttons }));
+        fire(c, 'mousedown', a, 1);
+        fire(c, 'mousemove', b, 1);
+        window.dispatchEvent(new Event('blur'));
+        fire(c, 'mousemove', b, 0);
+        fire(document.body, 'mouseup', b, 0);
+      }, ends);
+      await settle();
+      check((await snap()) === before, 'a drag whose release was lost places nothing');
+    }
+
     // 3. Tab releases the robot.
     await page.keyboard.press('Tab');
     await page.waitForTimeout(1500);

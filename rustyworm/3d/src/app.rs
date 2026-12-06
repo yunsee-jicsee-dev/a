@@ -69,10 +69,42 @@ pub struct Mods {
     pub ctrl: bool,
 }
 
+/// The mouse buttons held down while the mouse moves.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Held {
+    pub left: bool,
+    pub middle: bool,
+    pub right: bool,
+}
+
+impl Held {
+    pub const NONE: Held = Held { left: false, middle: false, right: false };
+
+    /// Only `button` held.
+    pub fn only(button: Button) -> Held {
+        let mut h = Held::NONE;
+        match button {
+            Button::Left => h.left = true,
+            Button::Middle => h.middle = true,
+            Button::Right => h.right = true,
+        }
+        h
+    }
+
+    pub fn has(self, button: Button) -> bool {
+        match button {
+            Button::Left => self.left,
+            Button::Middle => self.middle,
+            Button::Right => self.right,
+        }
+    }
+}
+
 /// Something the person did. Positions are render pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    Move { x: i32, y: i32 },
+    /// `held`: the buttons down during the move.
+    Move { x: i32, y: i32, held: Held },
     Down { button: Button, x: i32, y: i32, mods: Mods },
     Up { button: Button, x: i32, y: i32, mods: Mods },
     /// Positive steps are the wheel turned away from the person.
@@ -346,7 +378,7 @@ impl App {
             Event::Import(text) => self.import_text(text),
             Event::Close => self.ask_quit(true),
             ev if self.dialog != Dialog::None => self.dialog_event(ev),
-            Event::Move { x, y } => self.mouse_move(x, y),
+            Event::Move { x, y, held } => self.mouse_move(x, y, held),
             Event::Down { button, x, y, mods } => self.mouse_down(button, x, y, mods),
             Event::Up { button, x, y, .. } => self.mouse_up(button, x, y),
             Event::Wheel { steps, x, y, .. } => self.wheel(steps, x, y),
@@ -557,7 +589,12 @@ impl App {
         true
     }
 
-    fn mouse_move(&mut self, x: i32, y: i32) {
+    fn mouse_move(&mut self, x: i32, y: i32, held: Held) {
+        // A drag whose button is up lost its release (the window lost focus
+        // mid-drag, say): it ends without doing anything.
+        if self.drag.button().is_some_and(|b| !held.has(b)) {
+            self.drag = Drag::None;
+        }
         self.mouse = Some((x, y));
         if matches!(self.drag, Drag::None) {
             return;
@@ -602,7 +639,7 @@ impl App {
         if self.drag.button() != Some(button) {
             return;
         }
-        self.mouse_move(x, y);
+        self.mouse_move(x, y, Held::only(button));
         let drag = std::mem::replace(&mut self.drag, Drag::None);
         let start_before = self.editor.map.start;
         let body = &self.run.body;
@@ -877,7 +914,7 @@ impl App {
 
     fn dialog_event(&mut self, ev: Event) {
         match ev {
-            Event::Move { x, y } => self.mouse = Some((x, y)),
+            Event::Move { x, y, .. } => self.mouse = Some((x, y)),
             Event::Down { button, x, y, .. } => {
                 self.mouse = Some((x, y));
                 if self.dialog == Dialog::Help {
@@ -1303,7 +1340,7 @@ mod tests {
 
     fn drag(a: &mut App, button: Button, from: (i32, i32), to: (i32, i32), mods: Mods) {
         a.event(Event::Down { button, x: from.0, y: from.1, mods });
-        a.event(Event::Move { x: to.0, y: to.1 });
+        a.event(Event::Move { x: to.0, y: to.1, held: Held::only(button) });
         a.event(Event::Up { button, x: to.0, y: to.1, mods });
     }
 
@@ -1356,10 +1393,10 @@ mod tests {
     fn hover_shows_ghost() {
         let (mut a, _) = app();
         let (x, y) = at(&a, 3, 3);
-        a.event(Event::Move { x, y });
+        a.event(Event::Move { x, y, held: Held::NONE });
         assert_eq!(a.ghost(), &Ghost::Blocks { cells: vec![(3, 0, 3)], colour: a.brush().colour });
         let (bx, by) = centre(lay(&a).swatches[0]);
-        a.event(Event::Move { x: bx, y: by });
+        a.event(Event::Move { x: bx, y: by, held: Held::NONE });
         assert_eq!(a.ghost(), &Ghost::None);
     }
 
@@ -1371,7 +1408,7 @@ mod tests {
         let before = a.editor().map.clone();
         let (from, to) = (at_y(&a, 3, 3, 2.0), at_y(&a, 5, 4, 2.0));
         a.event(Event::Down { button: Button::Left, x: from.0, y: from.1, mods: shift() });
-        a.event(Event::Move { x: to.0, y: to.1 });
+        a.event(Event::Move { x: to.0, y: to.1, held: Held::only(Button::Left) });
         let mut want: Vec<(usize, usize, usize)> = (3..=5).flat_map(|x| (3..=4).map(move |z| (x, 1, z))).collect();
         want.sort();
         let Ghost::Erase { cells } = a.ghost().clone() else { panic!("{:?}", a.ghost()) };
@@ -1398,7 +1435,7 @@ mod tests {
         fill(&mut a, (2, 3), (2, 3), 1);
         let (from, to) = (at(&a, 3, 3), at(&a, 3, 4));
         a.event(Event::Down { button: Button::Left, x: from.0, y: from.1, mods: shift() });
-        a.event(Event::Move { x: to.0, y: to.1 });
+        a.event(Event::Move { x: to.0, y: to.1, held: Held::only(Button::Left) });
         assert_eq!(a.ghost(), &Ghost::Erase { cells: vec![(3, 0, 3)] });
         a.event(Event::Up { button: Button::Left, x: to.0, y: to.1, mods: shift() });
         assert!(!a.editor().map.has_food(3, 3));
@@ -1416,7 +1453,7 @@ mod tests {
         click(&mut a, Button::Left, x, y);
         let m = Mods::default();
         a.event(Event::Down { button: Button::Right, x, y, mods: m });
-        a.event(Event::Move { x: x + 60, y });
+        a.event(Event::Move { x: x + 60, y, held: Held::only(Button::Right) });
         a.event(Event::Up { button: Button::Right, x: x + 60, y, mods: m });
         assert!(a.editor().map.block(5, 0, 5).is_some());
         assert_ne!(a.cell_to_screen(5.5, 0.0, 5.5), Some((x, y)));
@@ -1476,7 +1513,7 @@ mod tests {
         click(&mut a, Button::Left, x, y);
         assert_eq!(a.brush().tool, Tool::Food);
         let (x, y) = at(&a, 6, 6);
-        a.event(Event::Move { x, y });
+        a.event(Event::Move { x, y, held: Held::NONE });
         assert_eq!(a.ghost(), &Ghost::Food { x: 6, z: 6 });
         click(&mut a, Button::Left, x, y);
         assert!(a.editor().map.has_food(6, 6));
@@ -1641,6 +1678,31 @@ mod tests {
     }
 
     #[test]
+    fn a_lost_release_ends_the_drag_without_an_edit() {
+        // The release never arrives (the window lost focus mid-drag): the
+        // next move has no button held.
+        let (mut a, _) = app();
+        let m = Mods::default();
+        let (from, to) = (at(&a, 3, 3), at(&a, 8, 8));
+        a.event(Event::Down { button: Button::Left, x: from.0, y: from.1, mods: m });
+        a.event(Event::Move { x: to.0, y: to.1, held: Held::only(Button::Left) });
+        a.event(Event::Move { x: to.0, y: to.1, held: Held::NONE });
+        assert!(matches!(a.ghost(), Ghost::Blocks { cells, .. } if cells.len() == 1), "{:?}", a.ghost());
+        // A later release without a press (pressed outside the window).
+        a.event(Event::Up { button: Button::Left, x: to.0, y: to.1, mods: m });
+        assert_eq!((a.editor().map.block_count(), a.editor().dirty), (0, false));
+        // A right drag that lost its release turns the camera no more.
+        a.event(Event::Down { button: Button::Right, x: 300, y: 200, mods: m });
+        a.event(Event::Move { x: 340, y: 200, held: Held::only(Button::Right) });
+        let turned = a.orbit;
+        a.event(Event::Move { x: 400, y: 200, held: Held::NONE });
+        a.event(Event::Move { x: 460, y: 200, held: Held::NONE });
+        assert_eq!(a.orbit, turned);
+        a.event(Event::Up { button: Button::Right, x: 460, y: 200, mods: m });
+        assert_eq!(a.editor().map.block_count(), 0);
+    }
+
+    #[test]
     fn far_off_mouse_positions_are_harmless() {
         // A drag that leaves the window still reports where the mouse is
         // (X11 while a button is held, the browser's window-wide handlers).
@@ -1651,11 +1713,11 @@ mod tests {
         for button in [Button::Left, Button::Middle, Button::Right] {
             for &(fx, fy) in &far {
                 a.event(Event::Down { button, x: fx, y: fy, mods: m });
-                a.event(Event::Move { x: fx / 2, y: fy / 2 });
+                a.event(Event::Move { x: fx / 2, y: fy / 2, held: Held::only(button) });
                 a.event(Event::Up { button, x: fx, y: fy, mods: m });
                 a.event(Event::Wheel { steps: 1, x: fx, y: fy, mods: m });
                 a.event(Event::Down { button, x, y, mods: m });
-                a.event(Event::Move { x: fx, y: fy });
+                a.event(Event::Move { x: fx, y: fy, held: Held::only(button) });
                 a.event(Event::Up { button, x: fx, y: fy, mods: m });
                 a.draw();
             }
@@ -2276,7 +2338,7 @@ mod tests {
     fn dialogs_cancel_gestures_and_take_keys() {
         let (mut a, _) = app();
         let (x, y) = at(&a, 3, 3);
-        a.event(Event::Move { x, y });
+        a.event(Event::Move { x, y, held: Held::NONE });
         a.event(Event::Down { button: Button::Left, x, y, mods: Mods::default() });
         key(&mut a, Key::Char('m'));
         assert_eq!(a.ghost(), &Ghost::None);
