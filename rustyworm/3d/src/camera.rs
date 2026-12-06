@@ -9,10 +9,12 @@ const MIN_PITCH_DEG: f32 = 10.0;
 const MAX_PITCH_DEG: f32 = 89.0;
 const MIN_DIST: f32 = 3.0;
 const MAX_DIST: f32 = 150.0;
-/// The framing distance is FRAMING_K × diagonal + 4. At 0.9 the near corner
-/// of a 24×24 map fell below a 640×400 picture, and 1.0 left under a pixel
-/// to spare; 1.05 leaves about 14 pixels on every map size.
-const FRAMING_K: f32 = 1.05;
+/// The framing distance is FRAMING_K × diagonal + 4. The whole map must fit
+/// in build mode's view, between the top line (12 px) and the palette bar
+/// (26 px), with the camera aimed at the view's middle, on every picture
+/// size: at 1.05 the near corner of a 64×64 map fell 12 px into the bar at
+/// 320×200 and 1.15 still touched it; 1.25 leaves about 7 px.
+const FRAMING_K: f32 = 1.25;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CamMode {

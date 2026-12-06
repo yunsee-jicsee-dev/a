@@ -127,15 +127,16 @@ impl Editor {
             for x in span(a.0, b.0, self.map.width) {
                 for l in layer..top {
                     if l == 0 {
+                        // The robot first: it stands on the start until it moves.
+                        if robot(x, z) {
+                            out.skipped += 1;
+                            on_robot = true;
+                            continue;
+                        }
                         let start = self.map.start.x == x && self.map.start.z == z;
                         if self.map.has_food(x, z) || start {
                             out.skipped += 1;
                             on_other = true;
-                            continue;
-                        }
-                        if robot(x, z) {
-                            out.skipped += 1;
-                            on_robot = true;
                             continue;
                         }
                     }

@@ -8,9 +8,10 @@ use crate::math::{v3, V3};
 
 /// Nothing closer to the eye than this is drawn.
 const NEAR: f32 = 0.2;
-/// Fog starts this far from the eye and is complete FOG_RANGE further on.
+/// By default fog starts this far from the eye and is complete
+/// FOG_RANGE further on (the spike's values; a camera can move them).
 const FOG_NEAR: f32 = 24.0;
-const FOG_SCALE: f32 = 1.0 / 22.0;
+const FOG_RANGE: f32 = 22.0;
 const SKY_TOP: [f32; 3] = [0.42, 0.62, 0.94];
 const SKY_LOW: [f32; 3] = [0.80, 0.88, 0.97];
 /// Where the light comes from (normalised when used).
@@ -76,6 +77,8 @@ pub struct Cam {
     f: f32,
     cx: f32,
     cy: f32,
+    fog_near: f32,
+    fog_scale: f32,
 }
 
 impl Cam {
@@ -87,7 +90,18 @@ impl Cam {
         let right = if side.len() < 1e-6 { v3(1.0, 0.0, 0.0) } else { side.norm() };
         let up = right.cross(fwd);
         let f = (h as f32 * 0.5) / (fov_deg.to_radians() * 0.5).tan();
-        Cam { eye, right, up, fwd, f, cx: w as f32 * 0.5, cy: h as f32 * 0.5 }
+        Cam { eye, right, up, fwd, f, cx: w as f32 * 0.5, cy: h as f32 * 0.5, fog_near: FOG_NEAR, fog_scale: 1.0 / FOG_RANGE }
+    }
+
+    /// The same camera with the middle of its view at picture point
+    /// (cx, cy) instead of the picture's middle.
+    pub fn centred(self, cx: f32, cy: f32) -> Cam {
+        Cam { cx, cy, ..self }
+    }
+
+    /// The same camera with fog from `near` to `near + range` away.
+    pub fn fog(self, near: f32, range: f32) -> Cam {
+        Cam { fog_near: near, fog_scale: 1.0 / range.max(1e-3), ..self }
     }
 
     pub fn eye(&self) -> V3 {
@@ -196,9 +210,17 @@ fn emit(q: &Quad, cam: &Cam, light: V3, w: f32, h: f32, out: &mut Vec<Tri>) {
     }
 }
 
+/// The fog's colour (0..255) and where it starts and how fast it thickens.
+#[derive(Clone, Copy)]
+struct Fog {
+    rgb: [f32; 3],
+    near: f32,
+    scale: f32,
+}
+
 /// Fill one horizontal band of the picture: sky, then every triangle.
 #[allow(clippy::too_many_arguments)]
-fn render_band(tris: &[Tri], y0: usize, w: usize, rows: usize, color: &mut [u32], zbuf: &mut [f32], sky: &[u32], fog: [f32; 3], format: PixelFormat) {
+fn render_band(tris: &[Tri], y0: usize, w: usize, rows: usize, color: &mut [u32], zbuf: &mut [f32], sky: &[u32], fog: Fog, format: PixelFormat) {
     for r in 0..rows {
         color[r * w..(r + 1) * w].fill(sky[y0 + r]);
     }
@@ -209,7 +231,7 @@ fn render_band(tris: &[Tri], y0: usize, w: usize, rows: usize, color: &mut [u32]
 }
 
 #[allow(clippy::too_many_arguments)]
-fn raster(t: &Tri, y0: usize, rows: usize, w: usize, color: &mut [u32], zbuf: &mut [f32], fog: [f32; 3], format: PixelFormat) {
+fn raster(t: &Tri, y0: usize, rows: usize, w: usize, color: &mut [u32], zbuf: &mut [f32], fog: Fog, format: PixelFormat) {
     let [a, mut b, mut c] = t.v;
     let mut area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
     if area < 0.0 {
@@ -259,7 +281,8 @@ fn raster(t: &Tri, y0: usize, rows: usize, w: usize, color: &mut [u32], zbuf: &m
                     }
                     let near_edge = u.min(1.0 - u).min(v).min(1.0 - v) < t.border;
                     let k = if near_edge { t.k } else { 1.0 };
-                    let f = ((z - FOG_NEAR) * FOG_SCALE).clamp(0.0, 1.0);
+                    let f = ((z - fog.near) * fog.scale).clamp(0.0, 1.0);
+                    let fog = fog.rgb;
                     let (cr, cg, cb) = (rgb[0] * k, rgb[1] * k, rgb[2] * k);
                     color[idx] = format.pack([cr + (fog[0] - cr) * f, cg + (fog[1] - cg) * f, cb + (fog[2] - cb) * f]);
                 }
@@ -305,7 +328,7 @@ impl Frame {
         for q in quads {
             emit(q, cam, light, w as f32, h as f32, &mut self.tris);
         }
-        let fog = [SKY_LOW[0] * 255.0, SKY_LOW[1] * 255.0, SKY_LOW[2] * 255.0];
+        let fog = Fog { rgb: SKY_LOW.map(|c| c * 255.0), near: cam.fog_near, scale: cam.fog_scale };
         let tris = &self.tris;
         if threads <= 1 || h == 0 {
             render_band(tris, 0, w, h, &mut self.px, &mut self.zbuf, &self.sky, fog, format);
@@ -394,6 +417,36 @@ mod tests {
         four.render(&scene, &c, 4);
         assert!(one.px.iter().any(|&p| p != one.px[0]));
         assert_eq!(one.px, four.px);
+    }
+
+    #[test]
+    fn fog_follows_the_camera() {
+        // The wall moved 40 away: deep in the default fog (24 + 22).
+        let far: Vec<Quad> = wall().into_iter().map(|q| Quad { p: q.p.map(|p| v3(p.x * 8., p.y * 8., -40.)), ..q }).collect();
+        let c = Cam::look(v3(0., 0., 0.), v3(0., 0., -1.), 55.0, 64, 40);
+        let mut sky = Frame::new(64, 40, PixelFormat::XRGB);
+        sky.render(&[], &c, 1);
+        let mut fogged = Frame::new(64, 40, PixelFormat::XRGB);
+        fogged.render(&far, &c, 1);
+        let mut clear = Frame::new(64, 40, PixelFormat::XRGB);
+        clear.render(&far, &c.fog(45.0, 30.0), 1);
+        let mut near = Frame::new(64, 40, PixelFormat::XRGB);
+        near.render(&wall(), &c, 1);
+        let green = |p: u32| (p >> 8) & 0xFF;
+        let (mid, edge) = (20 * 64 + 32, 20 * 64 + 63);
+        assert_eq!(clear.px[mid], near.px[mid]);
+        assert!(green(fogged.px[mid]) > green(near.px[mid]) + 60);
+        assert_eq!(fogged.px[edge], sky.px[edge]);
+    }
+
+    #[test]
+    fn centred_moves_the_picture_middle() {
+        let c = Cam::look(v3(3., 8., 9.), v3(0., 0., 0.), 55.0, 640, 400).centred(200.0, 150.0);
+        let (sx, sy) = c.project(v3(0., 0., 0.)).unwrap();
+        assert!((sx - 200.0).abs() < 1e-3 && (sy - 150.0).abs() < 1e-3, "{sx},{sy}");
+        let p = v3(1., 0.5, -2.);
+        let (sx, sy) = c.project(p).unwrap();
+        assert!(p.sub(c.eye()).norm().sub(c.ray(sx, sy)).len() < 1e-3);
     }
 
     #[test]
