@@ -52,6 +52,9 @@ pub struct MemoryStore {
 pub struct MemoryPlatform {
     pub store: Rc<RefCell<MemoryStore>>,
     pub quit_allowed: bool,
+    /// Threads that may draw: 1 unless a test or `--shot` asks for more.
+    pub threads: usize,
+    pub format: PixelFormat,
 }
 
 impl Default for MemoryPlatform {
@@ -66,7 +69,7 @@ impl MemoryPlatform {
     }
 
     pub fn shared(store: Rc<RefCell<MemoryStore>>) -> MemoryPlatform {
-        MemoryPlatform { store, quit_allowed: false }
+        MemoryPlatform { store, quit_allowed: false, threads: 1, format: PixelFormat::XRGB }
     }
 
     fn write(&self, f: impl FnOnce(&mut MemoryStore)) -> Result<(), String> {
@@ -114,7 +117,7 @@ impl Platform for MemoryPlatform {
         "choose a map file to import".to_string()
     }
     fn threads(&self) -> usize {
-        1
+        self.threads.max(1)
     }
     fn can_quit(&self) -> bool {
         self.quit_allowed
@@ -124,6 +127,9 @@ impl Platform for MemoryPlatform {
     }
     fn log(&mut self, text: &str) {
         self.store.borrow_mut().log.push(text.to_string());
+    }
+    fn format(&self) -> PixelFormat {
+        self.format
     }
 }
 
@@ -153,6 +159,14 @@ mod tests {
         let s = store.borrow();
         assert_eq!(s.exported, vec![("a".to_string(), "one".to_string())]);
         assert_eq!((s.imports, s.title.as_str(), s.log.len()), (1, "RustyWorm 3D - a", 1));
+    }
+
+    #[test]
+    fn threads_and_format_can_be_chosen() {
+        let mut p = MemoryPlatform::new();
+        p.threads = 4;
+        p.format = PixelFormat::RGBA;
+        assert_eq!((p.threads(), p.format()), (4, PixelFormat::RGBA));
     }
 
     #[test]
