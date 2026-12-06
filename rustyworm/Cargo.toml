@@ -17,4 +17,3 @@ strip = true
 
 [workspace]
 members = ["3d", "3d/web"]
-exclude = ["spike3d"]
