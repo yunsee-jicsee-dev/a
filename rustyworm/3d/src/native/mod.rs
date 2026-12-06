@@ -3,6 +3,7 @@
 
 pub mod bench;
 pub mod files;
+pub mod stop;
 pub mod xwin;
 
 /// How many cores this machine has.

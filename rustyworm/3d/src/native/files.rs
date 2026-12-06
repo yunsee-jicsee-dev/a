@@ -188,7 +188,8 @@ impl Platform for NativePlatform {
         *self.title.borrow_mut() = title.to_string();
     }
     fn log(&mut self, text: &str) {
-        eprintln!("rustyworm3d: {text}");
+        // Not eprintln!, which panics once the terminal is gone.
+        let _ = writeln!(std::io::stderr(), "rustyworm3d: {text}");
     }
     fn format(&self) -> PixelFormat {
         self.format

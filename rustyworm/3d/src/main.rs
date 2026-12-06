@@ -3,6 +3,7 @@
 mod native;
 
 use native::files::{io_text, read_file, NativePlatform};
+use native::stop;
 use native::xwin::Xwin;
 use rustyworm3d::app::{App, Mode, Options, PRESETS};
 use rustyworm3d::map::Map;
@@ -168,7 +169,8 @@ fn shot(map: Map, cli: &Cli, file: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The window: events in, pictures out, until the person quits.
+/// The window: events in, pictures out, until the person quits or a stop
+/// signal comes (Ctrl+C, the terminal closing, the Pi shutting down).
 fn window(cli: &Cli, mut platform: NativePlatform, map: Option<(Map, Option<String>)>) -> Result<(), String> {
     if let Some(n) = cli.threads {
         platform.set_threads(n);
@@ -182,9 +184,11 @@ fn window(cli: &Cli, mut platform: NativePlatform, map: Option<(Map, Option<Stri
         None => (None, None),
     };
     let opts = Options { preset: cli.size.map(|n| n - 1), watch: cli.watch, map, map_file, default_preset: DEFAULT_PRESET };
+    stop::catch();
     let mut app = App::new(Box::new(platform), opts);
     let result = window_loop(&mut x, &mut app, &title, first);
     app.shutdown();
+    stop::finish();
     result
 }
 
@@ -200,7 +204,7 @@ fn window_loop(x: &mut Xwin, app: &mut App, title: &std::cell::RefCell<String>, 
         let now = Instant::now();
         app.update((now - last).as_secs_f64());
         last = now;
-        if app.quit() {
+        if app.quit() || stop::asked().is_some() {
             return Ok(());
         }
         let p = app.preset();
