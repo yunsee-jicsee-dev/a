@@ -3,6 +3,7 @@
 
 pub mod app;
 pub mod camera;
+pub mod dialog;
 pub mod edit;
 pub mod font;
 pub mod map;

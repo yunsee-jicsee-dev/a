@@ -19,6 +19,12 @@ pub const PANEL_W: i32 = 23 * CHAR_W;
 pub const TOOL_LABELS: [&str; 3] = ["BLOCK", "FOOD", "START"];
 pub const HEIGHT_LABEL: &str = "height";
 
+/// The colours of the panels' text and frames.
+pub const WHITE: [u8; 3] = [236, 236, 236];
+pub const GREY: [u8; 3] = [160, 164, 172];
+pub const GOLD: [u8; 3] = [255, 208, 80];
+pub const BLACK: [u8; 3] = [16, 16, 20];
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Rect {
     pub x: i32,

@@ -3,17 +3,19 @@
 //! page), which shows the frames it draws.
 
 use crate::camera::{CamMode, Follow, Orbit, FOV_DEG};
+use crate::dialog::{self, skipped_note, Act, Dialog, OpenItem, Pending};
 use crate::edit::{Brush, Editor, Outcome, Tool};
 use crate::font::{darken, fill, outline, text, text_width, CHAR_H, CHAR_W};
-use crate::map::{Map, SmellMode, Start, BLOCK_CM, DEFAULT_SIZE, LAYERS, PALETTE_LEN};
+use crate::map::{Map, SmellMode, Start, BLOCK_CM, DEFAULT_FLOOR, DEFAULT_SIZE, LAYERS, PALETTE_LEN};
+use crate::mapfile::{clean_name, from_text, to_text, valid_name};
 use crate::math::{v3, V3};
 use crate::pick::{pick, place_cell, plane_cell, Hit};
 use crate::platform::Platform;
 use crate::render::{Cam, Frame, Quad};
 use crate::run::Run;
-use crate::samples::sample;
+use crate::samples::{sample, sample_text, SAMPLE_NAMES};
 use crate::scene::{build, Ghost, SceneInput};
-use crate::ui::{layout, Layout, Rect, BAR_H, HEIGHT_LABEL, HINT_H, TOOL_LABELS, TOP_H};
+use crate::ui::{layout, Layout, Rect, BAR_H, BLACK, GOLD, GREY, HEIGHT_LABEL, HINT_H, TOOL_LABELS, TOP_H, WHITE};
 use rustyworm::sim::{Smell, Stimulus};
 use std::f64::consts::FRAC_PI_4;
 
@@ -122,10 +124,6 @@ impl Drag {
     }
 }
 
-const WHITE: [u8; 3] = [236, 236, 236];
-const GREY: [u8; 3] = [160, 164, 172];
-const GOLD: [u8; 3] = [255, 208, 80];
-const BLACK: [u8; 3] = [16, 16, 20];
 const GREEN: [u8; 3] = [96, 220, 112];
 const RED: [u8; 3] = [236, 92, 80];
 const TOOLS: [Tool; 3] = [Tool::Block, Tool::Food, Tool::Start];
@@ -169,6 +167,11 @@ pub struct App {
     quads: Vec<Quad>,
     wants: bool,
     quit: bool,
+    dialog: Dialog,
+    /// The saved name the map was opened from or last saved under.
+    file_name: Option<String>,
+    /// Real time since the first change the autosave does not have yet.
+    unkept: Option<f64>,
 }
 
 /// A follow camera already behind the robot.
@@ -225,6 +228,49 @@ fn shorten(s: &str, n: usize) -> String {
     }
 }
 
+/// What the settings file remembers between runs.
+#[derive(Default)]
+struct Kept {
+    /// Index into PRESETS.
+    preset: Option<usize>,
+    file: Option<String>,
+    dirty: bool,
+}
+
+/// Read the settings text (`preset N`, `file NAME` or `file -`, `dirty
+/// 0|1`); lines that make no sense are passed over.
+fn read_kept(text: &str) -> Kept {
+    let mut k = Kept::default();
+    for line in text.lines() {
+        match line.split_whitespace().collect::<Vec<_>>()[..] {
+            ["preset", n] => k.preset = n.parse::<usize>().ok().filter(|n| (1..=PRESETS.len()).contains(n)).map(|n| n - 1),
+            ["file", "-"] => k.file = None,
+            ["file", n] => k.file = valid_name(n).then(|| n.to_string()),
+            ["dirty", d] => k.dirty = d == "1",
+            _ => {}
+        }
+    }
+    k
+}
+
+/// The first of `base`, `base-2`, `base-3`, … that is not taken.
+fn free_name(base: &str, taken: &[String]) -> String {
+    (1..).map(|i| if i == 1 { base.to_string() } else { format!("{base}-{i}") }).find(|n| !taken.contains(n)).unwrap_or_default()
+}
+
+/// Before a map named on the command line is opened, keep the autosave's
+/// unsaved work as a saved map. Returns the message, and whether it was
+/// kept (only then may the autosave be written over).
+fn keep_unsaved(platform: &mut dyn Platform) -> Option<(String, bool)> {
+    let text = platform.read_autosave()?;
+    from_text(&text).ok()?;
+    let name = free_name("recovered", &platform.list_maps());
+    Some(match platform.write_map(&name, &text) {
+        Ok(()) => (format!("unsaved work from last time kept as {name}"), true),
+        Err(e) => (format!("can't keep unsaved work from last time: {e}"), false),
+    })
+}
+
 fn speed_text(s: f64) -> String {
     if s.fract() == 0.0 {
         format!("{s:.0}")
@@ -234,13 +280,28 @@ fn speed_text(s: f64) -> String {
 }
 
 impl App {
+    /// Start with the map given (keeping any unsaved work from last time as
+    /// a saved map first), else last time's map, else `classic`.
     pub fn new(mut platform: Box<dyn Platform>, opts: Options) -> App {
-        let map = opts.map.or_else(|| sample("classic")).unwrap_or_else(|| Map::new("untitled", DEFAULT_SIZE, DEFAULT_SIZE));
-        let preset = opts.preset.unwrap_or(opts.default_preset).min(PRESETS.len() - 1);
+        let kept = platform.read_settings().map(|s| read_kept(&s)).unwrap_or_default();
+        let preset = opts.preset.or(kept.preset).unwrap_or(opts.default_preset).min(PRESETS.len() - 1);
+        let mut note = None;
+        let (map, file_name, dirty) = match opts.map {
+            Some(map) => {
+                if kept.dirty {
+                    note = keep_unsaved(platform.as_mut());
+                }
+                (map, opts.map_file, false)
+            }
+            None => match platform.read_autosave().and_then(|t| from_text(&t).ok()) {
+                Some(l) => (l.map, kept.file, kept.dirty),
+                None => (sample("classic").unwrap_or_else(|| Map::new("untitled", DEFAULT_SIZE, DEFAULT_SIZE)), None, false),
+            },
+        };
         let (w, h, _) = PRESETS[preset];
         platform.set_title(&format!("RustyWorm 3D - {}", map.name));
         let run = Run::new(&map);
-        App {
+        let mut app = App {
             frame: Frame::new(w, h, platform.format()),
             orbit: Orbit::framing(map.width, map.depth),
             follow: follow_robot(&run),
@@ -264,20 +325,32 @@ impl App {
             quads: Vec::new(),
             wants: true,
             quit: false,
+            dialog: Dialog::None,
+            file_name,
+            unkept: None,
+        };
+        app.editor.dirty = dirty;
+        if let Some((text, kept)) = note {
+            if kept {
+                app.keep();
+            }
+            app.say(&text);
         }
+        app
     }
 
     pub fn event(&mut self, ev: Event) {
         let (orbit, cam_mode) = (self.orbit, self.cam_mode);
         let is_move = matches!(ev, Event::Move { .. });
         match ev {
+            Event::Import(text) => self.import_text(text),
+            Event::Close => self.ask_quit(true),
+            ev if self.dialog != Dialog::None => self.dialog_event(ev),
             Event::Move { x, y } => self.mouse_move(x, y),
             Event::Down { button, x, y, mods } => self.mouse_down(button, x, y, mods),
             Event::Up { button, x, y, .. } => self.mouse_up(button, x, y),
             Event::Wheel { steps, x, y, .. } => self.wheel(steps, x, y),
             Event::Key { key, mods } => self.key(key, mods),
-            Event::Import(_) => {}
-            Event::Close => self.quit |= self.platform.can_quit(),
         }
         let ghost_changed = self.refresh_ghost();
         if !is_move || ghost_changed || self.orbit != orbit || self.cam_mode != cam_mode {
@@ -286,7 +359,8 @@ impl App {
     }
 
     pub fn update(&mut self, real_dt: f64) {
-        let dt = if real_dt.is_finite() && real_dt > 0.0 { real_dt.min(MAX_DT) } else { 0.0 };
+        let real = if real_dt.is_finite() && real_dt > 0.0 { real_dt } else { 0.0 };
+        let dt = real.min(MAX_DT);
         if !self.message.is_empty() {
             self.message_left -= dt;
             if self.message_left <= 0.0 {
@@ -294,7 +368,13 @@ impl App {
                 self.wants = true;
             }
         }
-        if self.mode != Mode::Watch || self.paused {
+        if let Some(t) = self.unkept.as_mut() {
+            *t += real;
+            if *t >= AUTOSAVE_SECS {
+                self.keep();
+            }
+        }
+        if self.mode != Mode::Watch || self.paused || self.dialog != Dialog::None {
             return;
         }
         let before = (self.run.time, self.run.thoughts);
@@ -333,6 +413,10 @@ impl App {
         build(&input, &mut self.quads);
         self.frame.render(&self.quads, &cam, self.platform.threads());
         self.draw_overlay();
+        if let Some(v) = self.dialog.view(&self.editor.map.palette, self.platform.can_quit()) {
+            let p = dialog::place(&v, self.frame.w as i32, self.frame.h as i32);
+            dialog::draw(&mut self.frame, &v, &p);
+        }
         &self.frame
     }
 
@@ -374,8 +458,15 @@ impl App {
         self.quit
     }
 
-    /// Called once before the program ends.
-    pub fn shutdown(&mut self) {}
+    pub fn dialog(&self) -> &Dialog {
+        &self.dialog
+    }
+
+    /// Called once before the program ends: keeps the map, unsaved
+    /// changes and all, for next time.
+    pub fn shutdown(&mut self) {
+        self.keep();
+    }
 
     /// Where a point (in blocks) shows in the picture, with the current
     /// camera; None if it is behind the camera.
@@ -579,14 +670,29 @@ impl App {
                 self.cam_mode = CamMode::Orbit;
             }
             Key::Char(c) => self.char_key(c, mods),
-            Key::Enter | Key::Backspace | Key::Delete | Key::F1 => {}
+            Key::F1 => self.open_dialog(Dialog::Help),
+            Key::Enter | Key::Backspace | Key::Delete => {}
         }
     }
 
     fn char_key(&mut self, c: char, mods: Mods) {
         let c = c.to_ascii_lowercase();
-        if mods.ctrl && (c == 'z' || c == 'y') {
-            self.undo_redo(c == 'y' || mods.shift);
+        if mods.ctrl {
+            match c {
+                'z' | 'y' => self.undo_redo(c == 'y' || mods.shift),
+                's' => self.save(mods.shift, None),
+                'o' => self.show_open(),
+                'e' => {
+                    let name = self.file_name.clone().unwrap_or_else(|| clean_name(&self.editor.map.name));
+                    let text = self.platform.export(&name, &to_text(&self.editor.map));
+                    self.say(&text);
+                }
+                'i' => {
+                    let text = self.platform.import();
+                    self.say(&text);
+                }
+                _ => {}
+            }
             return;
         }
         match c {
@@ -619,7 +725,13 @@ impl App {
                 self.reset_run();
                 self.say("back to the start");
             }
-            'q' => self.quit |= self.platform.can_quit(),
+            'h' => self.open_dialog(Dialog::Help),
+            'm' => {
+                let m = &self.editor.map;
+                let d = Dialog::Settings { name: m.name.clone(), width: m.width, depth: m.depth, floor: m.floor, field: 0, new_map: false };
+                self.open_dialog(d);
+            }
+            'q' => self.ask_quit(false),
             _ => {}
         }
     }
@@ -649,6 +761,9 @@ impl App {
     }
 
     fn after_edit(&mut self, out: Outcome, start_before: Start) {
+        if out.changed > 0 && self.unkept.is_none() {
+            self.unkept = Some(0.0);
+        }
         match out.message {
             Some(m) => self.say(&m),
             None if out.changed > 0 => self.message.clear(),
@@ -685,6 +800,9 @@ impl App {
     }
 
     fn compute_ghost(&self) -> Ghost {
+        if self.dialog != Dialog::None {
+            return Ghost::None;
+        }
         match self.drag {
             Drag::Place { layer, a, b } => self.block_ghost(a, b, layer),
             Drag::Erase { from_layer, a, b, .. } => Ghost::Erase { cells: erase_cells(&self.editor.map, a, b, from_layer) },
@@ -749,6 +867,241 @@ impl App {
             return Ghost::None;
         }
         Ghost::Start { x: a.0, z: a.1, dir: start_dir(m.start, a, b) }
+    }
+
+    /// Show a dialog; it cancels any gesture in progress.
+    fn open_dialog(&mut self, d: Dialog) {
+        self.drag = Drag::None;
+        self.dialog = d;
+    }
+
+    fn dialog_event(&mut self, ev: Event) {
+        match ev {
+            Event::Move { x, y } => self.mouse = Some((x, y)),
+            Event::Down { button, x, y, .. } => {
+                self.mouse = Some((x, y));
+                if self.dialog == Dialog::Help {
+                    self.dialog = Dialog::None;
+                } else if button == Button::Left {
+                    self.dialog_click(x, y);
+                }
+            }
+            Event::Wheel { steps, .. } => self.dialog.wheel(steps),
+            Event::Key { key, mods } => {
+                let act = self.dialog.key(key, mods);
+                self.act(act);
+            }
+            _ => {}
+        }
+    }
+
+    fn dialog_click(&mut self, x: i32, y: i32) {
+        let Some(v) = self.dialog.view(&self.editor.map.palette, self.platform.can_quit()) else { return };
+        let (w, h, _) = PRESETS[self.preset];
+        let p = dialog::place(&v, w as i32, h as i32);
+        if let Some(&(i, _)) = p.rows.iter().find(|(_, r)| r.contains(x, y)) {
+            let act = self.dialog.click_row(i);
+            self.act(act);
+        }
+    }
+
+    /// Do what a dialog asked.
+    fn act(&mut self, act: Act) {
+        if !matches!(act, Act::None) {
+            self.dialog = Dialog::None;
+        }
+        match act {
+            Act::None | Act::Close => {}
+            Act::Choose(item) if self.editor.dirty => self.ask_first(Pending::Open(item)),
+            Act::Choose(item) => self.open_item(item),
+            Act::SaveAs { name, then, overwrite } => {
+                let other = self.file_name.as_deref() != Some(name.as_str());
+                if !overwrite && other && self.platform.list_maps().contains(&name) {
+                    self.dialog = Dialog::Overwrite { name, then };
+                } else {
+                    self.save_as(&name, then);
+                }
+            }
+            Act::SaveFirst(then) => self.save(false, Some(then)),
+            Act::Proceed(then) => self.proceed(then),
+            Act::Apply { name, width, depth, floor, new_map } => self.apply_settings(name, width, depth, floor, new_map),
+        }
+    }
+
+    /// Ask whether to save the unsaved changes before `then`.
+    fn ask_first(&mut self, then: Pending) {
+        let name = shorten(&self.editor.map.name, 24);
+        let text = match then {
+            Pending::Quit => format!("save {name} before quitting?"),
+            _ => format!("save changes to {name} first?"),
+        };
+        self.open_dialog(Dialog::Confirm { text, then });
+    }
+
+    fn proceed(&mut self, then: Pending) {
+        match then {
+            Pending::Open(item) => self.open_item(item),
+            Pending::Quit => self.quit = true,
+            Pending::Import(text) => self.load(&text, None, None),
+        }
+    }
+
+    fn show_open(&mut self) {
+        let mut items = vec![OpenItem::NewMap];
+        items.extend(SAMPLE_NAMES.iter().map(|&n| OpenItem::Sample(n)));
+        let mut saved = self.platform.list_maps();
+        saved.sort();
+        items.extend(saved.into_iter().map(OpenItem::Saved));
+        self.open_dialog(Dialog::Open { items, sel: 0 });
+    }
+
+    fn open_item(&mut self, item: OpenItem) {
+        match item {
+            OpenItem::NewMap => {
+                let d = Dialog::Settings { name: "untitled".into(), width: DEFAULT_SIZE, depth: DEFAULT_SIZE, floor: DEFAULT_FLOOR, field: 0, new_map: true };
+                self.open_dialog(d);
+            }
+            OpenItem::Sample(n) => match sample_text(n) {
+                Some(text) => self.load(text, Some(n), None),
+                None => self.say(&format!("there is no built-in map called {n}")),
+            },
+            OpenItem::Saved(n) => match self.platform.read_map(&n) {
+                Ok(text) => self.load(&text, Some(&n), Some(n.clone())),
+                Err(e) => self.say(&format!("can't open {n}: {e}")),
+            },
+        }
+    }
+
+    /// Open a map's text: one from the list called `from`, or with None an
+    /// import, which stays unsaved. Every warning goes to the log.
+    fn load(&mut self, text: &str, from: Option<&str>, file_name: Option<String>) {
+        match from_text(text) {
+            Err(e) => match from {
+                Some(n) => self.say(&format!("can't open {n}: {e}")),
+                None => self.say(&format!("can't import: {e}")),
+            },
+            Ok(l) => {
+                let label = from.map_or_else(|| l.map.name.clone(), str::to_string);
+                for w in &l.warnings {
+                    self.platform.log(&format!("{label}: {w}"));
+                }
+                let verb = if from.is_some() { "opened" } else { "imported" };
+                let note = format!("{verb} {label}{}", skipped_note(&l.warnings));
+                self.set_map(l.map, file_name, from.is_none());
+                self.say(&note);
+            }
+        }
+    }
+
+    /// Start afresh on another map: no undo, the run at its start and the
+    /// whole map in view.
+    fn set_map(&mut self, map: Map, file_name: Option<String>, dirty: bool) {
+        self.dialog = Dialog::None;
+        self.drag = Drag::None;
+        self.orbit = Orbit::framing(map.width, map.depth);
+        self.editor = Editor::new(map);
+        self.editor.dirty = dirty;
+        self.file_name = file_name;
+        self.reset_run();
+        self.set_title();
+        self.keep();
+    }
+
+    fn set_title(&mut self) {
+        let title = format!("RustyWorm 3D - {}", self.editor.map.name);
+        self.platform.set_title(&title);
+    }
+
+    /// Save under the file name, or ask for one (always with `ask`); then
+    /// carry on with `then`.
+    fn save(&mut self, ask: bool, then: Option<Pending>) {
+        match self.file_name.clone() {
+            Some(name) if !ask => self.save_as(&name, then),
+            _ => {
+                let text = clean_name(&self.editor.map.name);
+                self.open_dialog(Dialog::Name { text, then, selected: true });
+            }
+        }
+    }
+
+    fn save_as(&mut self, name: &str, then: Option<Pending>) {
+        let mut map = self.editor.map.clone();
+        map.name = name.to_string();
+        match self.platform.write_map(name, &to_text(&map)) {
+            Ok(()) => {
+                self.editor.map.name = name.to_string();
+                self.editor.dirty = false;
+                self.file_name = Some(name.to_string());
+                self.set_title();
+                self.keep();
+                self.say(&format!("saved {name}"));
+                if let Some(then) = then {
+                    self.proceed(then);
+                }
+            }
+            Err(e) => self.say(&format!("can't save: {e}")),
+        }
+    }
+
+    /// The settings dialog's Enter: a new map, or this one changed (one
+    /// undo step). A renamed map is saved as a new file.
+    fn apply_settings(&mut self, name: String, width: usize, depth: usize, floor: [u8; 2], new_map: bool) {
+        if new_map {
+            let mut m = Map::new(&name, width, depth);
+            m.floor = floor;
+            self.set_map(m, None, false);
+            self.say(&format!("new map {width}x{depth}"));
+            return;
+        }
+        let old = &self.editor.map;
+        let (renamed, resized, start) = (name != old.name, (width, depth) != (old.width, old.depth), old.start);
+        let mut m = old.resized(width, depth);
+        m.name = name;
+        m.floor = floor;
+        let out = self.editor.replace_map(m);
+        if renamed {
+            self.file_name = None;
+            self.set_title();
+        }
+        if resized {
+            self.orbit = Orbit::framing(width, depth);
+        }
+        self.after_edit(out, start);
+    }
+
+    fn import_text(&mut self, text: String) {
+        match from_text(&text) {
+            Err(e) => self.say(&format!("can't import: {e}")),
+            Ok(_) if self.editor.dirty => self.ask_first(Pending::Import(text)),
+            Ok(_) => self.load(&text, None, None),
+        }
+    }
+
+    /// Quit, asking first about unsaved changes; closing the window while
+    /// that is asked quits (shutdown still keeps the work).
+    fn ask_quit(&mut self, closing: bool) {
+        if !self.platform.can_quit() {
+            return;
+        }
+        let asked = matches!(self.dialog, Dialog::Confirm { then: Pending::Quit, .. });
+        if !self.editor.dirty || (closing && asked) {
+            self.quit = true;
+        } else {
+            self.ask_first(Pending::Quit);
+        }
+    }
+
+    /// Write the autosave and the settings: what the next start opens.
+    fn keep(&mut self) {
+        self.unkept = None;
+        let file = self.file_name.as_deref().unwrap_or("-");
+        let settings = format!("preset {}\nfile {file}\ndirty {}\n", self.preset + 1, u8::from(self.editor.dirty));
+        let written = self.platform.write_autosave(&to_text(&self.editor.map)).and_then(|()| self.platform.write_settings(&settings));
+        if let Err(e) = written {
+            let text = format!("can't autosave: {e}");
+            self.platform.log(&text);
+            self.say(&text);
+        }
     }
 
     /// The top line, shortening the map's name to keep it within
@@ -901,8 +1254,12 @@ mod tests {
     use super::*;
     use crate::edit::Tool;
     use crate::map::{SmellMode, Start, BLOCK_CM};
+    use crate::dialog::{OpenItem, Pending};
+    use crate::map::DEFAULT_FLOOR;
+    use crate::mapfile::{to_text, HEADER};
     use crate::platform::{MemoryPlatform, MemoryStore};
     use crate::run::DT;
+    use crate::samples::sample_text;
     use crate::ui::{layout, Layout, Rect};
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -1485,6 +1842,471 @@ mod tests {
                 assert!(f.px.iter().any(|&p| p != first), "{w}x{h} {:?} is one colour", a.mode());
                 key(&mut a, Key::Tab);
                 a.update(0.25);
+            }
+        }
+    }
+
+    fn app_with_store() -> (App, Rc<RefCell<MemoryStore>>) {
+        app()
+    }
+
+    fn opts_none() -> Options {
+        Options { preset: None, watch: false, map: None, map_file: None, default_preset: 2 }
+    }
+
+    /// A click with the block tool on the floor of cell (x, z).
+    fn place(a: &mut App, x: usize, z: usize) {
+        let (sx, sy) = at(a, x, z);
+        click(a, Button::Left, sx, sy);
+    }
+
+    fn typ(a: &mut App, s: &str) {
+        for c in s.chars() {
+            key(a, Key::Char(c));
+        }
+    }
+
+    /// In the open dialog, move the selection down to `item`.
+    fn select(a: &mut App, item: OpenItem) {
+        for _ in 0..100 {
+            let Dialog::Open { items, sel } = a.dialog() else { panic!("{:?}", a.dialog()) };
+            if items[*sel] == item {
+                return;
+            }
+            key(a, Key::Down);
+        }
+        panic!("{item:?} is not in the list");
+    }
+
+    fn quitting_app() -> (App, Rc<RefCell<MemoryStore>>) {
+        let store = Rc::new(RefCell::new(MemoryStore::default()));
+        let mut p = MemoryPlatform::shared(store.clone());
+        p.quit_allowed = true;
+        let opts = Options { preset: Some(2), watch: false, map: Some(Map::new("t", 24, 24)), map_file: None, default_preset: 2 };
+        (App::new(Box::new(p), opts), store)
+    }
+
+    #[test]
+    fn first_run_opens_classic() {
+        let a = App::new(Box::new(MemoryPlatform::new()), opts_none());
+        assert_eq!(a.editor().map.name, "classic");
+        assert_eq!((a.file_name.as_deref(), a.editor().dirty, a.dialog()), (None, false, &Dialog::None));
+        assert_eq!(a.preset(), PRESETS[2]);
+        // So does an autosave that is not a map.
+        let store = Rc::new(RefCell::new(MemoryStore { autosave: Some("garbage".into()), ..Default::default() }));
+        let b = App::new(Box::new(MemoryPlatform::shared(store)), opts_none());
+        assert_eq!(b.editor().map.name, "classic");
+    }
+
+    #[test]
+    fn save_new_map_asks_name() {
+        let (mut a, store) = app();
+        place(&mut a, 3, 3);
+        assert!(a.editor().dirty);
+        ctrl(&mut a, 's', false);
+        assert_eq!(a.dialog(), &Dialog::Name { text: "t".into(), then: None, selected: true });
+        typ(&mut a, "box-1 한");
+        key(&mut a, Key::Enter);
+        assert_eq!(a.dialog(), &Dialog::None);
+        assert!(!a.editor().dirty);
+        assert_eq!(a.status(), "saved box-1");
+        assert_eq!((a.editor().map.name.as_str(), a.file_name.as_deref()), ("box-1", Some("box-1")));
+        let s = store.borrow();
+        let text = &s.maps["box-1"];
+        assert!(text.starts_with(HEADER) && text.contains("name box-1\n") && text.contains("block 3 0 3 0\n"), "{text}");
+        assert_eq!(s.title, "RustyWorm 3D - box-1");
+        // The autosave follows, so a crash can't bring back older work.
+        assert_eq!(s.settings.as_deref(), Some("preset 3\nfile box-1\ndirty 0\n"));
+        assert_eq!(s.autosave.as_ref(), Some(text));
+    }
+
+    #[test]
+    fn save_existing_writes_directly() {
+        let (mut a, store) = app();
+        place(&mut a, 3, 3);
+        ctrl(&mut a, 's', false);
+        typ(&mut a, "box-1");
+        key(&mut a, Key::Enter);
+        place(&mut a, 5, 5);
+        assert!(a.editor().dirty);
+        ctrl(&mut a, 's', false);
+        assert_eq!(a.dialog(), &Dialog::None);
+        assert!(!a.editor().dirty);
+        assert!(store.borrow().maps["box-1"].contains("block 5 0 5 0\n"));
+        // Ctrl+Shift+S asks for a name all the same.
+        ctrl(&mut a, 'S', true);
+        assert_eq!(a.dialog(), &Dialog::Name { text: "box-1".into(), then: None, selected: true });
+    }
+
+    #[test]
+    fn open_lists_samples_and_saved() {
+        let (mut a, store) = app();
+        store.borrow_mut().maps.insert("zz".into(), sample_text("maze").unwrap().into());
+        ctrl(&mut a, 'o', false);
+        let want = vec![
+            OpenItem::NewMap,
+            OpenItem::Sample("classic"),
+            OpenItem::Sample("maze"),
+            OpenItem::Sample("food-test"),
+            OpenItem::Sample("playground"),
+            OpenItem::Saved("zz".into()),
+        ];
+        assert_eq!(a.dialog(), &Dialog::Open { items: want, sel: 0 });
+        a.orbit.zoom(3.0);
+        select(&mut a, OpenItem::Saved("zz".into()));
+        key(&mut a, Key::Enter);
+        assert_eq!((a.editor().map.name.as_str(), a.file_name.as_deref()), ("maze", Some("zz")));
+        assert_eq!(a.status(), "opened zz");
+        assert_eq!(a.orbit, Orbit::framing(a.editor().map.width, a.editor().map.depth));
+        assert_eq!(a.dialog(), &Dialog::None);
+    }
+
+    #[test]
+    fn open_with_unsaved_changes_asks() {
+        let (mut a, _) = app();
+        place(&mut a, 3, 3);
+        ctrl(&mut a, 'o', false);
+        select(&mut a, OpenItem::Sample("maze"));
+        key(&mut a, Key::Enter);
+        assert!(matches!(a.dialog(), Dialog::Confirm { then: Pending::Open(OpenItem::Sample("maze")), .. }), "{:?}", a.dialog());
+        key(&mut a, Key::Esc);
+        assert_eq!(a.dialog(), &Dialog::None);
+        assert_eq!(a.editor().map.name, "t");
+        assert!(a.editor().map.block(3, 0, 3).is_some() && a.editor().dirty);
+        ctrl(&mut a, 'o', false);
+        select(&mut a, OpenItem::Sample("maze"));
+        key(&mut a, Key::Enter);
+        key(&mut a, Key::Char('n'));
+        assert_eq!((a.editor().map.name.as_str(), a.file_name.as_deref(), a.editor().dirty), ("maze", None, false));
+        assert_eq!(a.status(), "opened maze");
+    }
+
+    #[test]
+    fn confirm_yes_without_file_name_goes_through_name() {
+        let (mut a, store) = app();
+        place(&mut a, 3, 3);
+        ctrl(&mut a, 'o', false);
+        select(&mut a, OpenItem::Sample("maze"));
+        key(&mut a, Key::Enter);
+        key(&mut a, Key::Char('y'));
+        assert_eq!(a.dialog(), &Dialog::Name { text: "t".into(), then: Some(Pending::Open(OpenItem::Sample("maze"))), selected: true });
+        typ(&mut a, "keep");
+        key(&mut a, Key::Enter);
+        assert!(store.borrow().maps["keep"].contains("block 3 0 3 0\n"));
+        assert_eq!((a.editor().map.name.as_str(), a.file_name.as_deref()), ("maze", None));
+        assert_eq!(a.dialog(), &Dialog::None);
+    }
+
+    #[test]
+    fn new_map_from_open() {
+        let (mut a, _) = app();
+        fill(&mut a, (2, 2), (3, 3), 1);
+        a.editor.dirty = false;
+        a.file_name = Some("t".into());
+        ctrl(&mut a, 'o', false);
+        key(&mut a, Key::Enter);
+        let fresh = Dialog::Settings { name: "untitled".into(), width: 24, depth: 24, floor: DEFAULT_FLOOR, field: 0, new_map: true };
+        assert_eq!(a.dialog(), &fresh);
+        key(&mut a, Key::Down);
+        for _ in 0..4 {
+            key(&mut a, Key::Right);
+        }
+        assert!(matches!(a.dialog(), Dialog::Settings { width: 28, field: 1, .. }), "{:?}", a.dialog());
+        key(&mut a, Key::Enter);
+        let m = &a.editor().map;
+        assert_eq!((m.name.as_str(), m.width, m.depth, m.block_count()), ("untitled", 28, 24, 0));
+        assert_eq!((a.file_name.as_deref(), a.editor().dirty, a.dialog()), (None, false, &Dialog::None));
+        assert!(!a.editor().can_undo());
+        assert_eq!(a.orbit, Orbit::framing(28, 24));
+    }
+
+    #[test]
+    fn settings_resize_is_undoable() {
+        let (mut a, _) = app();
+        key(&mut a, Key::Char('m'));
+        let now = Dialog::Settings { name: "t".into(), width: 24, depth: 24, floor: DEFAULT_FLOOR, field: 0, new_map: false };
+        assert_eq!(a.dialog(), &now);
+        key(&mut a, Key::Down);
+        for _ in 0..8 {
+            key(&mut a, Key::Left);
+        }
+        key(&mut a, Key::Enter);
+        assert_eq!((a.editor().map.width, a.editor().map.depth), (16, 24));
+        assert!(a.editor().dirty);
+        assert_eq!(a.orbit, Orbit::framing(16, 24));
+        ctrl(&mut a, 'z', false);
+        assert_eq!(a.editor().map.width, 24);
+    }
+
+    #[test]
+    fn autosave_restores_unsaved_work() {
+        let (mut a, store) = app_with_store();
+        place(&mut a, 3, 3);
+        a.update(0.25);
+        for i in 0..124 {
+            if i == 100 {
+                assert!(store.borrow().autosave.is_none(), "too early");
+            }
+            a.update(0.25);
+        }
+        assert!(store.borrow().autosave.is_some());
+        let b = App::new(Box::new(MemoryPlatform::shared(store.clone())), opts_none());
+        assert_eq!(b.editor().map.block(3, 0, 3), a.editor().map.block(3, 0, 3));
+        assert!(b.editor().map.block(3, 0, 3).is_some());
+        assert!(b.editor().dirty);
+        assert_eq!(b.editor().map.name, "t");
+    }
+
+    #[test]
+    fn settings_remember_preset() {
+        let (mut a, store) = app();
+        key(&mut a, Key::Char('1'));
+        a.shutdown();
+        let b = App::new(Box::new(MemoryPlatform::shared(store.clone())), opts_none());
+        assert_eq!(b.preset(), (320, 200, 2));
+        // A size given on the command line wins.
+        let c = App::new(Box::new(MemoryPlatform::shared(store.clone())), Options { preset: Some(3), ..opts_none() });
+        assert_eq!(c.preset(), PRESETS[3]);
+        // Settings that make no sense are passed over.
+        store.borrow_mut().settings = Some("preset 9\nfile ../x\ndirty yes\nzzz\n".into());
+        let d = App::new(Box::new(MemoryPlatform::shared(store.clone())), opts_none());
+        assert_eq!((d.preset(), d.file_name.as_deref(), d.editor().dirty), (PRESETS[2], None, false));
+    }
+
+    #[test]
+    fn export_calls_platform() {
+        let (mut a, store) = app();
+        ctrl(&mut a, 'e', false);
+        let s = store.borrow();
+        assert_eq!(s.exported.len(), 1);
+        assert_eq!(s.exported[0].0, "t");
+        assert!(s.exported[0].1.starts_with(HEADER));
+        assert_eq!(a.status(), "exported t.rwmap");
+    }
+
+    #[test]
+    fn import_replaces_or_keeps() {
+        let (mut a, store) = app();
+        ctrl(&mut a, 'i', false);
+        assert_eq!((store.borrow().imports, a.status()), (1, "choose a map file to import"));
+        a.event(Event::Import("hello".into()));
+        assert!(a.status().contains("not a RustyWorm map"), "{}", a.status());
+        assert_eq!((a.editor().map.name.as_str(), a.editor().map.width, a.editor().dirty), ("t", 24, false));
+        a.event(Event::Import("rustyworm-map 1\nsize 10 10\nfrobnicate\n".into()));
+        assert_eq!((a.editor().map.width, a.editor().map.depth), (10, 10));
+        assert!(a.editor().dirty && a.file_name.is_none());
+        assert!(a.status().contains("skipped lines 3"), "{}", a.status());
+        assert!(store.borrow().log.iter().any(|l| l.contains("line 3")), "{:?}", store.borrow().log);
+        a.event(Event::Import(sample_text("maze").unwrap().into()));
+        assert!(matches!(a.dialog(), Dialog::Confirm { then: Pending::Import(_), .. }), "{:?}", a.dialog());
+        key(&mut a, Key::Char('n'));
+        assert_eq!(a.editor().map.name, "maze");
+        assert_eq!(a.status(), "imported maze");
+    }
+
+    #[test]
+    fn cli_map_keeps_unsaved_autosave() {
+        let store = Rc::new(RefCell::new(MemoryStore::default()));
+        let mut m = sample("maze").unwrap();
+        m.set_block(1, 5, 1, Some(3));
+        let text = to_text(&m);
+        {
+            let mut s = store.borrow_mut();
+            s.autosave = Some(text.clone());
+            s.settings = Some("preset 4\nfile -\ndirty 1\n".into());
+            s.maps.insert("recovered".into(), "older".into());
+        }
+        let cli = || Options { preset: None, watch: false, map: sample("classic"), map_file: Some("classic".into()), default_preset: 2 };
+        let a = App::new(Box::new(MemoryPlatform::shared(store.clone())), cli());
+        assert_eq!(store.borrow().maps["recovered-2"], text);
+        assert_eq!(store.borrow().maps["recovered"], "older");
+        assert!(a.status().contains("recovered-2"), "{}", a.status());
+        assert_eq!((a.editor().map.name.as_str(), a.file_name.as_deref(), a.editor().dirty), ("classic", Some("classic"), false));
+        assert_eq!(a.preset(), PRESETS[3]);
+        // Kept once: the next start has nothing left to keep.
+        let _b = App::new(Box::new(MemoryPlatform::shared(store.clone())), cli());
+        assert_eq!(store.borrow().maps.len(), 2);
+    }
+
+    #[test]
+    fn shrink_resets_robot_outside() {
+        let (mut a, _) = app();
+        a.brush.tool = Tool::Start;
+        place(&mut a, 20, 20);
+        assert_eq!(a.editor().map.start, Start { x: 20, z: 20, dir: 0 });
+        assert_eq!((a.run().body.x, a.run().body.z), a.editor().map.start_cm());
+        key(&mut a, Key::Tab);
+        a.update(0.25);
+        key(&mut a, Key::Tab);
+        assert!(a.run().thoughts > 0);
+        key(&mut a, Key::Char('m'));
+        key(&mut a, Key::Down);
+        for _ in 0..8 {
+            key(&mut a, Key::Left);
+        }
+        key(&mut a, Key::Enter);
+        let m = &a.editor().map;
+        assert_eq!(m.width, 16);
+        assert!(m.start.x < 16 && m.start.z < 24);
+        assert_eq!((a.run().body.x, a.run().body.z), m.start_cm());
+    }
+
+    #[test]
+    fn failed_save_keeps_map_dirty() {
+        let (mut a, store) = app();
+        store.borrow_mut().fail_writes = true;
+        place(&mut a, 3, 3);
+        ctrl(&mut a, 's', false);
+        typ(&mut a, "x");
+        key(&mut a, Key::Enter);
+        assert!(a.status().contains("can't save"), "{}", a.status());
+        assert!(a.editor().dirty);
+        assert_eq!((a.file_name.as_deref(), a.editor().map.name.as_str()), (None, "t"));
+        assert!(store.borrow().maps.is_empty());
+    }
+
+    #[test]
+    fn quit_asks_when_dirty() {
+        let (mut a, _) = quitting_app();
+        place(&mut a, 3, 3);
+        key(&mut a, Key::Char('q'));
+        assert!(matches!(a.dialog(), Dialog::Confirm { then: Pending::Quit, .. }), "{:?}", a.dialog());
+        assert!(!a.quit());
+        key(&mut a, Key::Char('n'));
+        assert!(a.quit());
+    }
+
+    #[test]
+    fn yes_to_quit_saves_first() {
+        let (mut a, store) = quitting_app();
+        place(&mut a, 3, 3);
+        key(&mut a, Key::Char('q'));
+        key(&mut a, Key::Char('y'));
+        typ(&mut a, "last");
+        assert!(!a.quit());
+        key(&mut a, Key::Enter);
+        assert!(a.quit() && store.borrow().maps.contains_key("last"));
+    }
+
+    #[test]
+    fn closing_twice_quits() {
+        let (mut a, store) = quitting_app();
+        place(&mut a, 3, 3);
+        a.event(Event::Close);
+        assert!(matches!(a.dialog(), Dialog::Confirm { then: Pending::Quit, .. }) && !a.quit());
+        a.event(Event::Close);
+        assert!(a.quit());
+        // Nothing is lost: shutdown keeps the work for next time.
+        a.shutdown();
+        assert!(store.borrow().settings.as_deref().unwrap().contains("dirty 1"));
+    }
+
+    #[test]
+    fn dialogs_pause_the_run() {
+        let (mut a, _) = app();
+        key(&mut a, Key::Tab);
+        key(&mut a, Key::Char('h'));
+        assert_eq!(a.dialog(), &Dialog::Help);
+        for _ in 0..4 {
+            a.update(0.25);
+        }
+        assert_eq!(a.run().time, 0.0);
+        key(&mut a, Key::Char('x'));
+        assert_eq!(a.dialog(), &Dialog::None);
+        a.update(0.25);
+        assert!(a.run().time > 0.0);
+        // F1 opens it too, and a click closes it.
+        key(&mut a, Key::F1);
+        assert_eq!(a.dialog(), &Dialog::Help);
+        click(&mut a, Button::Left, 5, 5);
+        assert_eq!(a.dialog(), &Dialog::None);
+    }
+
+    #[test]
+    fn dialogs_cancel_gestures_and_take_keys() {
+        let (mut a, _) = app();
+        let (x, y) = at(&a, 3, 3);
+        a.event(Event::Move { x, y });
+        a.event(Event::Down { button: Button::Left, x, y, mods: Mods::default() });
+        key(&mut a, Key::Char('m'));
+        assert_eq!(a.ghost(), &Ghost::None);
+        // Keys go to the dialog: '1' and Tab change nothing else.
+        key(&mut a, Key::Char('1'));
+        key(&mut a, Key::Tab);
+        assert_eq!((a.preset(), a.mode()), (PRESETS[2], Mode::Build));
+        key(&mut a, Key::Esc);
+        a.event(Event::Up { button: Button::Left, x, y, mods: Mods::default() });
+        assert_eq!(a.editor().map.block_count(), 0);
+        assert_eq!(a.editor().map.name, "t");
+    }
+
+    #[test]
+    fn overwrite_asks_first() {
+        let (mut a, store) = app();
+        store.borrow_mut().maps.insert("box".into(), "old".into());
+        place(&mut a, 3, 3);
+        ctrl(&mut a, 's', false);
+        typ(&mut a, "box");
+        key(&mut a, Key::Enter);
+        assert_eq!(a.dialog(), &Dialog::Overwrite { name: "box".into(), then: None });
+        key(&mut a, Key::Char('n'));
+        assert_eq!(a.dialog(), &Dialog::Name { text: "box".into(), then: None, selected: true });
+        key(&mut a, Key::Enter);
+        key(&mut a, Key::Char('y'));
+        assert!(store.borrow().maps["box"].contains("block 3 0 3 0\n"));
+        // Saving again under its own name asks nothing.
+        place(&mut a, 5, 5);
+        ctrl(&mut a, 'S', true);
+        key(&mut a, Key::Enter);
+        assert_eq!(a.dialog(), &Dialog::None);
+        assert!(store.borrow().maps["box"].contains("block 5 0 5 0\n"));
+    }
+
+    #[test]
+    fn click_on_a_row_opens_it() {
+        let (mut a, _) = app();
+        ctrl(&mut a, 'o', false);
+        let v = a.dialog().view(&a.editor().map.palette, false).unwrap();
+        let (w, h, _) = a.preset();
+        let p = dialog::place(&v, w as i32, h as i32);
+        let maze = p.rows.iter().find(|(i, _)| v.rows[*i].text.starts_with("maze")).unwrap().1;
+        click(&mut a, Button::Left, maze.x + 3, maze.y + 3);
+        assert_eq!(a.editor().map.name, "maze");
+        assert_eq!(a.dialog(), &Dialog::None);
+    }
+
+    #[test]
+    fn renamed_map_asks_for_a_file_name() {
+        let (mut a, store) = app();
+        place(&mut a, 3, 3);
+        ctrl(&mut a, 's', false);
+        typ(&mut a, "a");
+        key(&mut a, Key::Enter);
+        key(&mut a, Key::Char('m'));
+        key(&mut a, Key::Backspace);
+        typ(&mut a, "b");
+        key(&mut a, Key::Enter);
+        assert_eq!((a.editor().map.name.as_str(), a.file_name.as_deref()), ("b", None));
+        assert_eq!(store.borrow().title, "RustyWorm 3D - b");
+        ctrl(&mut a, 's', false);
+        assert_eq!(a.dialog(), &Dialog::Name { text: "b".into(), then: None, selected: true });
+    }
+
+    #[test]
+    fn dialogs_draw_on_every_preset() {
+        let opens: [fn(&mut App); 4] = [|a| key(a, Key::Char('h')), |a| key(a, Key::Char('m')), |a| ctrl(a, 'o', false), |a| ctrl(a, 's', false)];
+        for i in 0..PRESETS.len() {
+            let (mut a, _) = app();
+            key(&mut a, Key::Char(char::from(b'1' + i as u8)));
+            let plain = a.draw().px.clone();
+            for open in opens {
+                open(&mut a);
+                assert_ne!(a.dialog(), &Dialog::None);
+                assert!(a.wants_frame());
+                let shown = a.dialog().clone();
+                assert_ne!(a.draw().px, plain, "{i}: {shown:?}");
+                key(&mut a, Key::Esc);
+                assert_eq!(a.dialog(), &Dialog::None);
             }
         }
     }
