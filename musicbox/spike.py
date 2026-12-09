@@ -158,7 +158,7 @@ class Timeline:
         self.lines = []
         order = [s["name"] for s in self.sections]
         defoko_from = order.index(song.get("defoko_from", order[-1]))
-        tr = song.get("vocal_transpose", 0)
+        tr = self.transpose = song.get("vocal_transpose", 0)
         for sec_name, bar_off, kana, mel, ja, ko in song["lines"]:
             t0 = self.section(sec_name)["t0"] + bar_off * self.bar
             morae = kana.split()
@@ -339,8 +339,85 @@ def bell(m, dur=0.9):
 
 
 def beep(f, dur):
-    t = np.arange(int(dur * SR)) / SR
-    return fade(np.sin(2 * np.pi * f * t), 0.004, 0.01) * 0.6
+    """전화 "삐—": 패미컴 펄스파(50%)로, 음량 일정."""
+    n = int(dur * SR)
+    return fade(pulse_wave(np.full(n, nes_hz(f)), 0.5), 0.004, 0.01) * 0.3
+
+
+# ── 패미컴(NES) 소리: 펄스파·32단계 삼각파·15비트 노이즈 ──
+NES_CPU = 1789773.0
+NES_NOISE = (4, 8, 16, 32, 64, 96, 128, 160, 202, 254, 380, 508, 762, 1016, 2034, 4068)
+TRI32 = np.concatenate([np.arange(15, -1, -1), np.arange(0, 16)]) / 7.5 - 1.0
+
+
+def nes_hz(f, div=16):
+    """NES는 음높이를 정수 주기로 정해서 높은 음일수록 살짝 어긋난다. 그 어긋남까지 흉내낸다."""
+    return NES_CPU / (div * max(1, round(NES_CPU / (div * f))))
+
+
+def nes_env(n, decay, vol):
+    """16단계 음량을 1/60초마다 decay씩 줄인다."""
+    return np.maximum(0.0, np.floor(vol - (np.arange(n) * 60 // SR) * decay)) / 15.0
+
+
+def _blep(p, dt):
+    y = np.zeros_like(p)
+    m = p < dt
+    x = p[m] / dt[m]
+    y[m] = 2 * x - x * x - 1
+    m = p > 1 - dt
+    x = (p[m] - 1) / dt[m]
+    y[m] = x * x + 2 * x + 1
+    return y
+
+
+def pulse_wave(freqs, duty):
+    """샘플마다 주파수가 주어진 펄스파 (모서리를 살짝 다듬어 귀 아픈 잡음을 줄임)."""
+    dt = freqs / SR
+    p = np.cumsum(dt) % 1.0
+    return np.where(p < duty, 1.0, -1.0) + _blep(p, dt) - _blep((p - duty) % 1.0, dt)
+
+
+@functools.lru_cache(maxsize=None)
+def nes_pulse(m, dur, duty=0.25, decay=0.6, vol=12):
+    n = int(dur * SR)
+    return fade(pulse_wave(np.full(n, nes_hz(hz(m))), duty) * nes_env(n, decay, vol), 0.001, 0.004) * 0.5
+
+
+@functools.lru_cache(maxsize=None)
+def nes_arp(notes, dur, duty=0.125, decay=0.5, vol=10):
+    """1/60초마다 화음 음을 돌아가며 바꾸는 패미컴식 아르페지오 (한 음으로 화음 흉내)."""
+    n = int(dur * SR)
+    fs = np.array([nes_hz(hz(m)) for m in notes])
+    f = fs[(np.arange(n) * 60 // SR) % len(notes)]
+    return fade(pulse_wave(f, duty) * nes_env(n, decay, vol), 0.001, 0.004) * 0.5
+
+
+@functools.lru_cache(maxsize=None)
+def nes_tri(m, dur):
+    """32단계 계단 삼각파 (패미컴 베이스 소리). 음량 조절이 없는 것까지 원래대로."""
+    n = int(dur * SR)
+    idx = (np.arange(n) * nes_hz(hz(m), 32) * 32 / SR).astype(np.int64) % 32
+    return fade(TRI32[idx].astype(np.float64), 0.001, 0.008) * 0.5
+
+
+@functools.lru_cache(maxsize=None)
+def _lfsr(short):
+    r, out = 1, []
+    for _ in range(93 if short else 32767):
+        b = (r ^ (r >> (6 if short else 1))) & 1
+        r = (r >> 1) | (b << 14)
+        out.append(1.0 if r & 1 else -1.0)
+    return np.array(out)
+
+
+@functools.lru_cache(maxsize=None)
+def nes_noise(period, dur, short=False, decay=3, vol=10):
+    """15비트 노이즈. short=True면 쇳소리 나는 짧은 반복 모드."""
+    n = int(dur * SR)
+    seq = _lfsr(short)
+    idx = (np.arange(n) * (NES_CPU / NES_NOISE[period]) / SR).astype(np.int64) % len(seq)
+    return seq[idx] * nes_env(n, decay, vol) * 0.4
 
 
 def riser(dur):
@@ -653,7 +730,7 @@ VOCAL_RMS = 0.158  # 데포코 보컬 음량 (소리가 나는 구간의 RMS)
 def render(tl, vb=None):
     N = int((tl.length + 2.5) * SR)
     # 곡 길이만큼의 버퍼는 메모리를 많이 먹으니 float32로 (512MB 기기에서도 돌아가게)
-    drums, bassb, padb, bellb, voc, fx = (np.zeros(N, np.float32) for _ in range(6))
+    drums, bassb, padb, bellb, voc, fx, chip = (np.zeros(N, np.float32) for _ in range(7))
     beat, bar, s16 = tl.beat, tl.bar, tl.s16
     kicks = []
     for sec in tl.sections:
@@ -676,6 +753,7 @@ def render(tl, vb=None):
                     kicks.append(T + i * beat)
                     place(drums, T + i * beat + beat / 2, hat(75), 0.9)
                     place(bassb, T + i * beat + beat / 2, bass(root, beat / 2 * 0.95), 1.0)
+                    place(chip, T + i * beat + beat / 2, nes_tri(root + 12, beat / 2 * 0.9), 0.7)  # 삼각파 베이스
                 place(padb, T, pad(notes, bar, 0.45), 0.75)
                 if b % 2 == 1:
                     place(bellb, T + 3.5 * beat, bell(notes[3] + 24), 0.5)
@@ -692,6 +770,9 @@ def render(tl, vb=None):
                 if b == nb - 1:
                     for i in range(16):
                         place(drums, T + i * s16, clap(), 0.15 + 0.5 * i / 15)
+                        # 펄스파로 화음을 타고 올라가는 16분음표
+                        place(chip, T + i * s16, nes_pulse(notes[i % 4] + 12 + 12 * (i // 8), s16, 0.125, 1.0, 10),
+                              0.4 + 0.4 * i / 15)
             elif name == "chorus":
                 for i in range(4):
                     place(drums, T + i * beat, kick(), 1.0)
@@ -703,6 +784,9 @@ def render(tl, vb=None):
                         place(drums, T + i * beat + j * s16, hat(75), 0.4)
                     for j in (1, 2, 3):
                         place(bassb, T + i * beat + j * s16, bass(root + (12 if j == 2 else 0), s16 * 0.95, 0.8), 0.9)
+                    # 뒷박마다 패미컴식 아르페지오 한 번, 16분음표 끝마다 쇳소리 노이즈
+                    place(chip, T + i * beat + beat / 2, nes_arp(tuple(x + 12 for x in notes[:3]), beat / 2 * 0.9), 0.9)
+                    place(chip, T + i * beat + 3 * s16, nes_noise(3, 0.08, True, 2, 8), 0.3)
                 place(padb, T, pad(notes, bar, 1.0), 0.8)
                 for i in range(8):
                     place(bellb, T + i * beat / 2, bell(notes[ARP[i]] + 24), 0.45)
@@ -713,6 +797,12 @@ def render(tl, vb=None):
                 place(padb, T, pad(notes, bar, 0.3), 0.8 * g)
                 for i in range(4):
                     place(bellb, T + i * beat, bell(notes[ARP[i * 2]] + 24, 1.4), 0.7 * g)
+
+    # 패미컴 펄스 리드: 인트로 3~4마디에서 후렴 첫 줄 멜로디를 원래 옥타브로 미리 들려준다
+    hook = next(L for L in tl.lines if L["sec"] == "chorus")
+    shift = tl.section("intro")["t0"] + 2 * bar - tl.section("chorus")["t0"]
+    for s in hook["syls"]:
+        place(chip, s["t"] + shift, nes_pulse(s["m"] - tl.transpose, s["dur"] * 0.9, 0.25, 0.5, 12), 0.5)
 
     vocd = np.zeros(N, np.float32) if vb is not None else None  # 데포코 파트
     for L in tl.lines:
@@ -760,7 +850,10 @@ def render(tl, vb=None):
     bellb += 0.5 * reverb(bellb, 2.0)
     bellb *= 0.5 + 0.5 * sc
     mix += 0.55 * bellb
-    del bellb, sc
+    del bellb
+    chip *= 0.6 + 0.4 * sc
+    mix += chip  # 패미컴 소리는 "살짝": 인트로는 다른 소리보다 약 10dB, 나머지는 12~16dB 작게
+    del chip, sc
 
     # 브레이크: 소리를 뚝 끊고, 끊기기 직전 소리를 더듬듯 반복한 뒤 "삐—"
     brk = tl.section("break")
