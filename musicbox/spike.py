@@ -5,12 +5,12 @@
 실행:   python3 spike.py            (Python 3.8 이상 + numpy)
 종료:   q 또는 Ctrl+C
 
-노래는 일본어입니다. 1절은 합성 목소리가, 브레이크의 "삐—" 뒤 후렴부터는
-UTAU 기본 음원 '데포코'가 부릅니다. 화면 가사는 기본이 한국어 번역입니다.
+노래는 일본어이고, 처음부터 끝까지 UTAU 기본 음원 '데포코'가 부릅니다.
+화면 가사는 기본이 한국어 번역입니다.
 
 데포코 음원(Defoko 폴더나 Defoko.zip)은 이 파일과 같은 폴더, 지금 폴더,
 홈 폴더 순서로 찾습니다. 다른 곳에 있으면 --voice 로 알려 주세요.
-음원을 못 찾으면 끝까지 합성 목소리로 부릅니다.
+음원을 못 찾으면 대신 간단한 합성 목소리로 부릅니다.
 (데포코 음원 자체는 재배포가 제한되어 있어 저장소에 넣지 않습니다.)
 
 옵션:
@@ -54,7 +54,7 @@ SONG = {
     "bpm": 132,
     "accent": (90, 240, 160),
     "vocal_transpose": -12,  # 데포코가 자연스럽게 부르는 음역으로 한 옥타브 내림
-    "defoko_from": "chorus",  # 이 구간부터 데포코가 부름 (앞은 합성 목소리)
+    "defoko_from": "intro",  # 이 구간부터 데포코가 부름 (첫 구간 = 처음부터 끝까지 데포코)
     "form": [
         ("intro", ["Am", "F", "G", "Am"]),
         ("verse", ["F", "G", "Em", "Am", "F", "G", "Am", "Am"]),
@@ -647,6 +647,9 @@ def sidechain(n, kicks, beat, depth=0.6):
     return sc
 
 
+VOCAL_RMS = 0.158  # 데포코 보컬 음량 (소리가 나는 구간의 RMS)
+
+
 def render(tl, vb=None):
     N = int((tl.length + 2.5) * SR)
     # 곡 길이만큼의 버퍼는 메모리를 많이 먹으니 float32로 (512MB 기기에서도 돌아가게)
@@ -730,12 +733,12 @@ def render(tl, vb=None):
                 sig, pre = vocal(s["ch"], s["m"], s["dur"], mp)
                 place(voc, s["t"] - pre, sig)
             prev, prev_end = s["m"], s["t"] + s["dur"]
-    if vocd is not None:  # 데포코 파트 음량을 합성 목소리 파트에 맞춤
-        a, b = np.abs(voc) > 1e-4, np.abs(vocd) > 1e-4
-        if a.any() and b.any():
-            vocd *= 1.15 * np.sqrt((voc[a] ** 2).mean() / (vocd[b] ** 2).mean())
+    if vocd is not None:  # 데포코 음량을 정해진 크기로 맞춤 (합성 목소리 기준으로 잰 값)
+        b = np.abs(vocd) > 1e-4
+        if b.any():
+            vocd *= VOCAL_RMS / np.sqrt((vocd[b] ** 2).mean())
         voc += vocd
-        del vocd, a, b
+        del vocd, b
 
     # 다 쓴 버퍼는 바로 버리면서 섞는다 (최대 메모리를 낮게 유지)
     sc = sidechain(N, kicks, beat)
@@ -924,30 +927,6 @@ class Screen:
         self.txt = {k: (v[0], inv(v[1])) if v else None for k, v in self.txt.items()}
 
 
-GIRL = [
-    ".....hhhhhh.....",
-    "...hhhHHHhhhh...",
-    "..hhHHhhhhhhhh..",
-    ".hhhhhhhhhhhhhh.",
-    ".hhhsssssssshhh.",
-    ".hhsssssssssshh.",
-    ".hhseesssseeshh.",
-    ".hhseesssseeshh.",
-    ".hhsrsssssrsshh.",
-    "..hhsssssssshh..",
-    "...hhGGGGGGhh...",
-    "...GGggggggGG...",
-    "..GggggWWggggG..",
-    "..GggggggggggG..",
-    ".sGggggWWggggGs.",
-    "..GggggggggggG..",
-    "..GGGGGGGGGGGG..",
-    "....ll....ll....",
-    "....ll....ll....",
-    "...kkk....kkk...",
-]
-GIRL_BLINK = GIRL[:6] + [".hhsssssssssshh.", ".hhseesssseeshh."] + GIRL[8:]
-
 PHONE = [
     "..GGGGGGGG..",
     ".GGggggggGG.",
@@ -976,9 +955,6 @@ class Scene:
         self.lang, self.defoko = lang, defoko
         acc = song["accent"]
         self.acc = acc
-        self.girl_pal = {"h": (58, 64, 92), "H": (120, 132, 176), "s": (250, 222, 204), "e": (40, 36, 60),
-                         "r": (240, 150, 160), "G": shade(acc, 0.55), "g": acc, "W": (240, 240, 240),
-                         "l": (70, 70, 84), "k": (120, 120, 132)}
         self.phone_pal = {"G": shade(acc, 0.5), "g": shade(acc, 0.85), "d": shade(acc, 0.5),
                           "W": (200, 200, 200), "m": (110, 110, 110), "c": (170, 170, 170), "p": (110, 110, 120)}
 
@@ -1001,9 +977,33 @@ class Scene:
                 scr.px(x + sx * i, y, c)
                 scr.px(x, y + sy * i, c)
 
-    def girl(self, scr, t, k=1.0, dx=0, dy=0):
-        rows = GIRL_BLINK if (t % 3.7) < 0.13 else GIRL
-        scr.sprite(self.FX + 4 + dx, self.FY + 2 + dy, rows, self.girl_pal, k)
+    def core(self, scr, t, mode, k=1.0, dx=0, dy=0, size=10):
+        """가운데 네모: 소리 크기만큼 밝아지는 꽉 찬 네모, 그 둘레의 테두리 네모, 모서리에서 깜빡이는 작은 네모."""
+        if k <= 0.02 or size <= 0:
+            return
+        tl = self.tl
+        lvl = self.energy(t)[0]
+        beat = t / tl.beat
+        bf, beat_in, g16 = beat % 1, int(beat) % 4, int(t / tl.s16)
+        cx, cy = self.FX + self.FS // 2 + dx, self.FY + self.FS // 2 + dy
+
+        def sq(s, c, fill=False):
+            (scr.fill if fill else scr.rect)(cx - s // 2, cy - s // 2, s, s, fadebg(c, k))
+
+        if mode == "chorus":
+            for j in range(2):  # 박자마다 안쪽으로 빨려 들어가는 테두리
+                ph = (bf + j / 2) % 1
+                sq(int(20 - 8 * ph) // 2 * 2, gray(220 * (1 - ph)))
+            sq(size, WHITE if bf < 0.15 else gray(90 + 140 * lvl), fill=True)
+        else:
+            if mode in ("verse", "pre"):
+                sq(16, gray(120) if beat_in % 2 == 1 and bf < 0.5 else gray(45))
+            sq(size, gray(50 + 120 * lvl), fill=True)
+        if size >= 10:
+            r = random.Random(g16 * 977 + 3)
+            for ox, oy in ((-10, -10), (8, -10), (-10, 8), (8, 8)):
+                if r.random() < 0.25 + 0.5 * lvl:
+                    scr.fill(cx + ox, cy + oy, 2, 2, fadebg(self.acc, k))
 
     def phone(self, scr, k=1.0, dx=0, display=None, ring=False):
         pal = dict(self.phone_pal)
@@ -1144,7 +1144,7 @@ class Scene:
                 dx = r.randint(-3, 3)
                 self.header(scr, t, glitch=sub)
                 self.frame(scr, 0, WHITE, dx=dx)
-                self.girl(scr, t, dx=-dx, dy=r.randint(-1, 1))
+                self.core(scr, t, "break", dx=-dx, dy=r.randint(-1, 1))
                 self.phone(scr, dx=r.randint(-2, 2))
                 self.tower(scr, light=True)
                 for _ in range(10):
@@ -1187,7 +1187,7 @@ class Scene:
                 self.frame(scr, 2, gray(90))
             if beat_in in (1, 3) and bf < 0.5:
                 self.brackets(scr, min(8, 5 + (2 * bar_in if name == "pre" else 0)), gray(160))
-            self.girl(scr, t, dx=dx)
+            self.core(scr, t, name, dx=dx)
             beep_on = any(s["ch"] == "ぴ" and s["t"] <= t < s["t"] + s["dur"] for L in tl.lines for s in L["syls"])
             self.phone(scr, display=WHITE if beep_on else None)
             self.tower(scr, light=bf < 0.5)
@@ -1202,7 +1202,7 @@ class Scene:
                 ph = (bf + j / 3) % 1
                 self.frame(scr, int(2 + ph * 5), gray(200 * (1 - ph)))
             self.frame(scr, 0, WHITE)
-            self.girl(scr, t, dy=-1 if bf < 0.25 else 0)
+            self.core(scr, t, "chorus", dy=-1 if bf < 0.25 else 0)
             shake = 1 if (g16 // 2) % 2 else -1
             self.phone(scr, dx=shake, display=WHITE if bf < 0.3 else None, ring=True)
             self.tower(scr, light=bf < 0.5)
@@ -1219,7 +1219,8 @@ class Scene:
             q = max(0.0, min(1.0, (t - line_end) / max(0.1, sec["t1"] - line_end)))
             size = max(2, int(self.FS * (1 - 0.9 * q)) // 2 * 2)
             self.frame(scr, 0, fadebg(WHITE, 1 - 0.7 * q), size=size)
-            self.girl(scr, t, k=1 - (t - line_end) / (tl.beat * 1.5) if t > line_end else 1.0)
+            self.core(scr, t, "outro", size=min(10, size - 6),
+                      k=1 - (t - line_end) / (tl.beat * 1.5) if t > line_end else 1.0)
             self.phone(scr, k=k)
             self.tower(scr, k=k, light=bf < 0.5)
             self.karaoke(scr, t, ("outro",))
