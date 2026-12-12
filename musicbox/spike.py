@@ -13,7 +13,12 @@
 음원을 못 찾으면 대신 간단한 합성 목소리로 부릅니다.
 (데포코 음원 자체는 재배포가 제한되어 있어 저장소에 넣지 않습니다.)
 
+곡 (실행하면 목록이 나오고 번호로 고릅니다):
+  1. 신호 대기 / 信号待機
+  2. [보너스] 자습 / 自習   — 피아노 연습곡과 메트로놈, 크기가 바뀌는 가사
+
 옵션:
+  --song 2         목록 없이 바로 2번 곡
   --lang ko|ja     화면 가사: ko = 한국어 번역(기본), ja = 일본어 원문
   --voice 경로     데포코 음원 폴더 또는 zip 파일
   --wav 파일.wav   소리만 WAV 파일로 저장하고 끝냅니다
@@ -27,6 +32,7 @@
 """
 import argparse
 import functools
+import math
 import os
 import random
 import shutil
@@ -51,6 +57,7 @@ RNG = np.random.default_rng(20261130)
 # 마디마다 코드 하나. 가사 한 줄 = 2마디(16분음표 32개), 음표 하나 = 가나 한 박(모라).
 SONG = {
     "title": {"ko": "신호 대기", "ja": "信号待機"},
+    "style": "signal",
     "bpm": 132,
     "accent": (90, 240, 160),
     "vocal_transpose": -12,  # 데포코가 자연스럽게 부르는 음역으로 한 옥타브 내림
@@ -102,6 +109,56 @@ SONG = {
     ],
 }
 
+# 보너스곡: 검은 화면에 가사 크기가 바뀌는 연출과 피아노를 따온 오마주. 곡과 가사는 새로 만든 것.
+LESSON = {
+    "title": {"ko": "자습", "ja": "自習"},
+    "style": "lesson",
+    "bonus": True,
+    "bpm": 132,
+    "accent": (240, 200, 90),
+    "vocal_transpose": -12,
+    "defoko_from": "intro",
+    "form": [
+        ("intro", ["Dm", "Bb", "C", "A"]),
+        ("verse", ["Dm", "Bb", "C", "A", "Dm", "Bb", "Gm", "A"]),
+        ("break", ["A"]),
+        ("chorus", ["Bb", "C", "Am", "Dm", "Bb", "C", "A", "A"]),
+        ("outro", ["Dm", "Gm", "A", "Dm"]),
+    ],
+    # 마지막 칸은 화면 글자 크기: s 작게 / m 보통 / l 크게
+    "lines": [
+        ("verse", 0, "ゆ う ぐ れ の きょ う し つ で",
+         "r:2 A4:2 A4:2 D5:2 E5:2 F5:4 E5:2 D5:2 C5:2 D5:2 A4:8",
+         "夕暮れの教室で", "해 질 녘 교실에서", "m"),
+        ("verse", 2, "ぴ あ の が ひ と り で な る",
+         "r:2 C5:2 C5:2 E5:2 G5:2 F5:2 E5:2 D5:2 C5:2 E5:2 C#5:8",
+         "ピアノがひとりで鳴る", "피아노가 혼자 울려요", "s"),
+        ("verse", 4, "な ま え を よ ぶ こ え が",
+         "r:2 A4:2 D5:2 F5:2 A5:4 G5:2 F5:2 E5:2 D5:2 F5:8",
+         "名前を呼ぶ声が", "이름을 부르는 목소리가", "m"),
+        ("verse", 6, "へ ん じ を ま ち つ ず け る",
+         "r:2 G5:2 F5:2 E5:2 D5:2 Bb4:2 C5:2 D5:2 E5:2 C#5:2 A4:8",
+         "返事を待ち続ける", "대답을 계속 기다려요", "l"),
+        ("chorus", 0, "た だ し い こ た え わ ど こ",
+         "D5:2 D5:2 F5:2 F5:2 A5:4 G5:2 F5:2 G5:2 E5:2 C5:6",
+         "正しい答えはどこ", "정답은 어디에 있나요", "l"),
+        ("chorus", 2, "こ く ば ん に か い て な い",
+         "E5:2 A5:2 A5:2 G5:2 F5:2 E5:2 D5:2 E5:2 F5:2 D5:8",
+         "黒板に書いてない", "칠판에는 적혀 있지 않아", "m"),
+        ("chorus", 4, "な ん ど も ひ き な お し て",
+         "D5:2 D5:2 F5:2 A5:2 Bb5:4 A5:2 G5:2 G5:2 E5:2 G5:6",
+         "何度も弾き直して", "몇 번이고 다시 치고", "l"),
+        ("chorus", 6, "お な じ と こ ろ で ま ち が え る",
+         "A5:2 A5:2 G5:2 F5:2 E5:2 D5:2 C#5:2 D5:2 E5:2 E5:2 C#5:2 A4:6",
+         "同じところで間違える", "같은 곳에서 틀려요", "l"),
+        ("outro", 0, "きょ う の じゅ ぎょ う わ お わ り",
+         "r:4 D5:2 D5:2 F5:4 r:4 G5:2 F5:2 D5:4 Bb4:4 r:4 C#5:8 E5:8 D5:16",
+         "今日の授業は終わり", "오늘 수업은 끝났습니다", "s"),
+    ],
+}
+
+SONGS = [SONG, LESSON]
+
 # 코드: (베이스 음, 패드 화음)
 CHORDS = {
     "F": (41, (53, 57, 60, 64)),
@@ -110,6 +167,9 @@ CHORDS = {
     "Am": (45, (57, 60, 64, 67)),
     "Dm": (38, (50, 53, 57, 60)),
     "Bb": (46, (58, 62, 65, 69)),
+    "C": (36, (55, 60, 64, 67)),
+    "A": (45, (57, 61, 64, 69)),
+    "Gm": (43, (55, 58, 62, 65)),
 }
 ARP = (0, 1, 2, 3, 1, 2, 3, 2)  # 오르골 아르페지오 순서
 
@@ -159,7 +219,8 @@ class Timeline:
         order = [s["name"] for s in self.sections]
         defoko_from = order.index(song.get("defoko_from", order[-1]))
         tr = self.transpose = song.get("vocal_transpose", 0)
-        for sec_name, bar_off, kana, mel, ja, ko in song["lines"]:
+        self.song, self.style = song, song.get("style", "signal")
+        for sec_name, bar_off, kana, mel, ja, ko, *size in song["lines"]:
             t0 = self.section(sec_name)["t0"] + bar_off * self.bar
             morae = kana.split()
             notes, pos = [], 0.0
@@ -175,7 +236,8 @@ class Timeline:
             syls = [{"ch": k, "t": a, "dur": b, "m": m} for k, (a, b, m) in zip(morae, notes)]
             self.lines.append({"text": {"ja": ja, "ko": ko}, "sec": sec_name, "t0": syls[0]["t"],
                                "end": syls[-1]["t"] + syls[-1]["dur"], "syls": syls,
-                               "defoko": order.index(sec_name) >= defoko_from})
+                               "defoko": order.index(sec_name) >= defoko_from,
+                               "size": size[0] if size else "m"})
 
     def section(self, name):
         return next(s for s in self.sections if s["name"] == name)
@@ -724,15 +786,10 @@ def sidechain(n, kicks, beat, depth=0.6):
     return sc
 
 
-VOCAL_RMS = 0.158  # 데포코 보컬 음량 (소리가 나는 구간의 RMS)
-
-
-def render(tl, vb=None):
-    N = int((tl.length + 2.5) * SR)
-    # 곡 길이만큼의 버퍼는 메모리를 많이 먹으니 float32로 (512MB 기기에서도 돌아가게)
-    drums, bassb, padb, bellb, voc, fx, chip = (np.zeros(N, np.float32) for _ in range(7))
+def arrange_signal(tl, B, kicks):
+    """「신호 대기」 반주: 킥·베이스·패드·오르골·패미컴 소리."""
+    drums, bassb, padb, bellb, fx, chip = (B[k] for k in ("drums", "bass", "pad", "bell", "fx", "chip"))
     beat, bar, s16 = tl.beat, tl.bar, tl.s16
-    kicks = []
     for sec in tl.sections:
         name, nb = sec["name"], len(sec["chords"])
         for b, ch in enumerate(sec["chords"]):
@@ -804,6 +861,156 @@ def render(tl, vb=None):
     for s in hook["syls"]:
         place(chip, s["t"] + shift, nes_pulse(s["m"] - tl.transpose, s["dur"] * 0.9, 0.25, 0.5, 12), 0.5)
 
+
+def post_signal(tl, mix):
+    """「신호 대기」 브레이크: 뚝 끊고 더듬은 뒤 "삐—", 1절 끝 더듬기, 마지막 "삐"."""
+    beat, s16 = tl.beat, tl.s16
+    # 브레이크: 소리를 뚝 끊고, 끊기기 직전 소리를 더듬듯 반복한 뒤 "삐—"
+    brk = tl.section("break")
+    i0, i1 = int(brk["t0"] * SR), int(brk["t1"] * SR)
+    src = mix[i0 - int(2 * s16 * SR): i0].copy()
+    mix[i0:i1] = 0
+    pos = i0
+    for l16 in (2, 2, 1, 1, 0.5, 0.5, 0.5, 0.5):
+        n = int(l16 * s16 * SR)
+        mix[pos:pos + n] += fade(src[:n].copy(), 0.002, 0.004)
+        pos += n
+    place(mix, brk["t0"] + 2 * beat, beep(1000, 0.9 * beat), 0.35)
+    # 1절 끝 박자 더듬기
+    a = int((tl.section("verse")["t1"] - beat) * SR)
+    n = int(s16 * SR)
+    seg = fade(mix[a:a + n].copy(), 0.002, 0.004)
+    for k in range(4):
+        mix[a + k * n: a + (k + 1) * n] = seg
+    place(mix, tl.length, beep(1000, 0.25), 0.3)
+
+
+# 「자습」: 연습곡처럼 화음을 16분음표로 오르내리는 피아노 손가락 순서 (화음 3음 + 한 옥타브 위 근음)
+ETUDE = (0, 1, 2, 3, 2, 1, 2, 1, 0, 1, 2, 3, 2, 3, 2, 1)
+
+
+def etude_note(notes, i):
+    """화음(패드 음)과 16분음표 순번 i → 피아노 오른손 음."""
+    rh = (notes[0] + 12, notes[1] + 12, notes[2] + 12, notes[0] + 24)
+    return rh[ETUDE[i % 16]]
+
+
+@functools.lru_cache(maxsize=None)
+def piano(m, dur=1.2):
+    """줄이 살짝 늘어난 배음과, 높은 배음일수록 빨리 사라지는 소리로 만든 피아노."""
+    n = int(dur * SR)
+    t = np.arange(n) / SR
+    f = hz(m)
+    s = np.zeros(n)
+    damp = (f / 262.0) ** 0.3
+    for k in range(1, 13):
+        fk = k * f * np.sqrt(1 + 0.0004 * k * k)
+        if fk > 10000:
+            break
+        s += k ** -0.9 * np.sin(2 * np.pi * fk * t + k) * np.exp(-t * (1.0 + 0.6 * k) * damp)
+    s += 0.5 * np.sin(2 * np.pi * f * 1.0015 * t) * np.exp(-t * 1.4 * damp)  # 두 번째 줄 (살짝 다른 음)
+    nh = min(n, int(0.006 * SR))  # 해머가 줄을 때리는 짧은 소리
+    s[:nh] += ffilt(RNG.standard_normal(nh), lo=2000, hi=8000) * np.linspace(1, 0, nh) * 0.6
+    return fade(s, 0.002, 0.03) * 0.22
+
+
+@functools.lru_cache(maxsize=None)
+def tick(accent=False):
+    """메트로놈 "똑"."""
+    n = int(0.05 * SR)
+    t = np.arange(n) / SR
+    f = 2400.0 if accent else 1700.0
+    return (np.sin(2 * np.pi * f * t) * np.exp(-t * 120) + 0.3 * RNG.standard_normal(n) * np.exp(-t * 600)) * 0.35
+
+
+def arrange_lesson(tl, B, kicks):
+    """「자습」 반주: 연습곡 피아노와 메트로놈, 킥·베이스·패드, 패미컴 삼각파 살짝."""
+    drums, bassb, padb, keys, fx, chip = (B[k] for k in ("drums", "bass", "pad", "bell", "fx", "chip"))
+    beat, bar, s16 = tl.beat, tl.bar, tl.s16
+    for sec in tl.sections:
+        name, nb = sec["name"], len(sec["chords"])
+        for b, ch in enumerate(sec["chords"]):
+            T = sec["t0"] + b * bar
+            root, notes = CHORDS[ch]
+            if name == "intro":  # 빈 교실: 피아노 연습곡과 메트로놈만
+                for i in range(16):
+                    place(keys, T + i * s16, piano(etude_note(notes, i), 0.6), 0.8)
+                place(keys, T, piano(root + 12, 1.8), 0.7)
+                for i in range(4):
+                    place(fx, T + i * beat, tick(i == 0), 1.0)
+            elif name == "verse":
+                for i in range(4):
+                    place(drums, T + i * beat, kick(), 0.9)
+                    kicks.append(T + i * beat)
+                    place(drums, T + i * beat + beat / 2, hat(75), 0.7)
+                    place(bassb, T + i * beat + beat / 2, bass(root, beat / 2 * 0.95), 1.0)
+                    place(chip, T + i * beat + beat / 2, nes_tri(root + 12, beat / 2 * 0.9), 0.7)  # 삼각파 베이스
+                for i in (0, 2):  # 피아노 화음은 1, 3박
+                    for x in notes:
+                        place(keys, T + i * beat, piano(x + 12, 1.6), 0.4)
+                place(padb, T, pad(notes, bar, 0.35), 0.5)
+            elif name == "chorus":
+                for i in range(4):
+                    place(drums, T + i * beat, kick(), 1.0)
+                    kicks.append(T + i * beat)
+                    if i % 2 == 1:
+                        place(drums, T + i * beat, clap(), 0.55)
+                    place(drums, T + i * beat + beat / 2, hat(16), 0.35)
+                    for j in (1, 3):
+                        place(drums, T + i * beat + j * s16, hat(75), 0.4)
+                    for j in (1, 2, 3):
+                        place(bassb, T + i * beat + j * s16, bass(root + (12 if j == 2 else 0), s16 * 0.95, 0.8), 0.9)
+                for i in range(16):  # 연습곡이 멈추지 않고 달린다
+                    place(keys, T + i * s16, piano(etude_note(notes, i), 0.5), 0.6)
+                for x in notes:
+                    place(keys, T, piano(x + 12, 1.6), 0.35)
+                place(padb, T, pad(notes, bar, 0.9), 0.75)
+                if b in (0, 4):
+                    place(fx, T, crash(), 0.6)
+            elif name == "outro":
+                if b < nb - 1:  # 연습곡이 8분음표로 느려지다가
+                    g = 0.8 - 0.2 * b
+                    for i in range(0, 16, 2):
+                        place(keys, T + i * s16, piano(etude_note(notes, i), 0.9), g)
+                    for i in range(4):
+                        place(fx, T + i * beat, tick(i == 0), 0.8 - 0.2 * b)
+                    place(padb, T, pad(notes, bar, 0.3), 0.6)
+                else:  # 마지막 화음
+                    for x in (root + 12,) + notes:
+                        place(keys, T, piano(x + 12, 2.6), 0.5)
+
+
+def post_lesson(tl, mix):
+    """「자습」 브레이크: 연습곡이 틀린 음을 치고 뚝 멈춘 뒤, 메트로놈만 남는다."""
+    beat, s16 = tl.beat, tl.s16
+    brk = tl.section("break")
+    i0, i1 = int(brk["t0"] * SR), int(brk["t1"] * SR)
+    mix[i0:i1] = 0
+    notes = CHORDS[brk["chords"][0]][1]
+    for i in range(8):
+        place(mix, brk["t0"] + i * s16, piano(etude_note(notes, i), 0.4), 0.35)
+    cl = sum(piano(x, 0.6) for x in (notes[0] + 13, notes[1] + 13, notes[2] + 12))  # 틀린 음 (반음 어긋난 화음)
+    a = int((brk["t0"] + 2 * beat) * SR)
+    cut = int(0.4 * beat * SR)
+    mix[a:a + cut] += fade(cl[:cut].copy(), 0.001, 0.003) * 0.45
+    for i in (3, 3.5):
+        place(mix, brk["t0"] + i * beat, tick(i == 3), 0.6)
+    place(mix, tl.length, tick(True), 0.5)
+
+
+VOCAL_RMS = 0.158  # 데포코 보컬 음량 (소리가 나는 구간의 RMS)
+
+
+def render(tl, vb=None):
+    N = int((tl.length + 2.5) * SR)
+    # 곡 길이만큼의 버퍼는 메모리를 많이 먹으니 float32로 (512MB 기기에서도 돌아가게)
+    drums, bassb, padb, bellb, voc, fx, chip = (np.zeros(N, np.float32) for _ in range(7))
+    beat = tl.beat
+    kicks = []
+    B = {"drums": drums, "bass": bassb, "pad": padb, "bell": bellb, "fx": fx, "chip": chip}
+    STYLES[tl.style][0](tl, B, kicks)  # 곡마다 다른 반주
+    del B
+
     vocd = np.zeros(N, np.float32) if vb is not None else None  # 데포코 파트
     for L in tl.lines:
         syls = L["syls"]
@@ -855,29 +1062,15 @@ def render(tl, vb=None):
     mix += chip  # 패미컴 소리는 "살짝": 인트로는 다른 소리보다 약 10dB, 나머지는 12~16dB 작게
     del chip, sc
 
-    # 브레이크: 소리를 뚝 끊고, 끊기기 직전 소리를 더듬듯 반복한 뒤 "삐—"
-    brk = tl.section("break")
-    i0, i1 = int(brk["t0"] * SR), int(brk["t1"] * SR)
-    src = mix[i0 - int(2 * s16 * SR): i0].copy()
-    mix[i0:i1] = 0
-    pos = i0
-    for l16 in (2, 2, 1, 1, 0.5, 0.5, 0.5, 0.5):
-        n = int(l16 * s16 * SR)
-        mix[pos:pos + n] += fade(src[:n].copy(), 0.002, 0.004)
-        pos += n
-    place(mix, brk["t0"] + 2 * beat, beep(1000, 0.9 * beat), 0.35)
-    # 1절 끝 박자 더듬기
-    a = int((tl.section("verse")["t1"] - beat) * SR)
-    n = int(s16 * SR)
-    seg = fade(mix[a:a + n].copy(), 0.002, 0.004)
-    for k in range(4):
-        mix[a + k * n: a + (k + 1) * n] = seg
-    place(mix, tl.length, beep(1000, 0.25), 0.3)
+    STYLES[tl.style][1](tl, mix)  # 곡마다 다른 브레이크 연출
 
     mix = ffilt(mix, lo=28, hi=9000, order=1)  # 고음을 살짝 깎아 먹먹하게
     mix /= max(1e-9, np.abs(mix).max())
     mix = np.tanh(1.8 * mix) / np.tanh(1.8)
     return (mix * 0.93).astype(np.float32)
+
+
+STYLES = {"signal": (arrange_signal, post_signal), "lesson": (arrange_lesson, post_lesson)}
 
 
 def analyze(mix, fps=60, nb=24):
@@ -1043,9 +1236,9 @@ GLITCH = "░▒▓#%@&"
 class Scene:
     FX, FY, FS = 28, 8, 24  # 가운데 틀 (도트 좌표)
 
-    def __init__(self, tl, song, vis, lang="ko", defoko=False):
+    def __init__(self, tl, song, vis, lang="ko", defoko=False, tag=""):
         self.tl, self.song, self.vis = tl, song, vis
-        self.lang, self.defoko = lang, defoko
+        self.lang, self.defoko, self.tag = lang, defoko, tag
         acc = song["accent"]
         self.acc = acc
         self.phone_pal = {"G": shade(acc, 0.5), "g": shade(acc, 0.85), "d": shade(acc, 0.5),
@@ -1205,7 +1398,7 @@ class Scene:
             [s["name"] for s in self.tl.sections].index(self.song.get("defoko_from", "outro"))
         voice = "목소리: 데포코" if (self.defoko and later) else "목소리: 합성"
         scr.text(12, 23, voice, shade(self.acc, 0.7) if (self.defoko and later) else gray(70))
-        scr.text(79 - textw("맛보기 1곡"), 23, "맛보기 1곡", gray(60))
+        scr.text(79 - textw(self.tag), 23, self.tag, gray(60))
 
     # ── 장면 ──
     def draw(self, scr, t):
@@ -1321,6 +1514,182 @@ class Scene:
 
         self.dashes(scr, g16, lvl, dense=dense)
         self.gauge(scr, bands, k=1.0 if name != "outro" else max(0.0, 1 - st / (sec["t1"] - sec["t0"])))
+
+
+WHITE_PC = {0: 0, 2: 1, 4: 2, 5: 3, 7: 4, 9: 5, 11: 6}  # 음이름 → 흰 건반 순번
+BLACK_PC = {1: 0, 3: 1, 6: 3, 8: 4, 10: 5}  # 음이름 → 왼쪽 흰 건반 순번
+
+
+def mixc(a, b, v):
+    return tuple(int(x + (y - x) * max(0.0, min(1.0, v))) for x, y in zip(a, b))
+
+
+class LessonScene(Scene):
+    """보너스곡 「자습」 화면: 검은 바탕에 크기가 바뀌는 가사, 불이 들어오는 건반, 메트로놈."""
+
+    KX, KY = 12, 32  # 건반 왼쪽 위 (도트 좌표), 흰 건반 14개(3도트 + 틈 1도트) = C4~B5
+
+    def metronome(self, scr, t, k):
+        if k <= 0.02:
+            return
+        c = fadebg((150, 150, 160), k)
+        scr.line(6, 26, 10, 8, c)
+        scr.line(18, 26, 14, 8, c)
+        scr.line(10, 8, 14, 8, c)
+        scr.line(6, 26, 18, 26, c)
+        beat = t / self.tl.beat
+        th = 0.35 * math.cos(math.pi * beat)  # 박마다 끝까지 흔들림
+        px, py, L = 12, 24, 15
+        hot = (beat % 1) < 0.12
+        scr.line(px, py, round(px + L * math.sin(th)), round(py - L * math.cos(th)), fadebg(WHITE if hot else (190, 190, 190), k))
+        scr.fill(round(px + 0.6 * L * math.sin(th)) - 1, round(py - 0.6 * L * math.cos(th)) - 1, 3, 2, fadebg(self.acc, k))
+
+    def ring(self, scr, t, k, c):
+        """건반 왼쪽 끝에 걸친 원. 한 마디에 한 바퀴 도는 빈틈이 있다."""
+        if k <= 0.02:
+            return
+        cx, cy, r = self.KX - 2, self.KY + 4, 9
+        phi = 2 * math.pi * ((t / self.tl.bar) % 1)
+        for i in range(72):
+            a = 2 * math.pi * i / 72
+            if (a - phi) % (2 * math.pi) < math.pi / 2:
+                continue
+            scr.px(round(cx + r * math.cos(a)), round(cy + r * math.sin(a)), fadebg(c, k))
+
+    def keyboard(self, scr, lit, k=1.0, red=False):
+        """lit = {미디 음: 밝기 0~1}. 범위 밖의 음은 옥타브를 옮겨 C4~B5 안에 켠다."""
+        hot = RED if red else self.acc
+        lw, lb = {}, {}
+        for m, v in lit.items():
+            mm = 60 + (m - 60) % 24
+            o, pc = (mm - 60) // 12, mm % 12
+            d = lw if pc in WHITE_PC else lb
+            i = o * 7 + (WHITE_PC[pc] if pc in WHITE_PC else BLACK_PC[pc])
+            d[i] = max(v, d.get(i, 0.0))
+        for i in range(14):
+            scr.fill(self.KX + 4 * i, self.KY, 3, 8, fadebg(mixc((190, 190, 195), hot, lw.get(i, 0.0)), k))
+        for o in range(2):
+            for wi in (0, 1, 3, 4, 5):  # 검은 건반은 흰 건반 사이 틈 위에 3도트
+                i = o * 7 + wi
+                scr.fill(self.KX + 4 * i + 2, self.KY, 3, 5, fadebg(mixc((45, 45, 50), hot, lb.get(i, 0.0)), k))
+
+    def lit(self, t, sec):
+        """지금 소리 나는 음: 노래 음은 밝게, 피아노 연습곡 음은 조금 어둡게."""
+        tl = self.tl
+        out = {}
+        for L in tl.lines:
+            for s in L["syls"]:
+                if s["t"] <= t < s["t"] + s["dur"]:
+                    out[s["m"]] = 1.0
+        name, nb = sec["name"], len(sec["chords"])
+        b = min(nb - 1, int((t - sec["t0"]) // tl.bar))
+        notes = CHORDS[sec["chords"][b]][1]
+        bt = t - sec["t0"] - b * tl.bar
+        i16 = int(bt // tl.s16)
+
+        def put(m, v):
+            out[m] = max(out.get(m, 0.0), v)
+
+        if name in ("intro", "chorus") or (name == "break" and i16 < 8):
+            put(etude_note(notes, i16), 0.55)
+        elif name == "outro":
+            if b < nb - 1:
+                put(etude_note(notes, i16 - i16 % 2), 0.55)
+            else:
+                for x in notes:
+                    put(x + 12, 0.6 * max(0.0, 1 - bt / tl.bar))
+        elif name == "verse" and int(bt // tl.beat) in (0, 2) and (bt / tl.beat) % 1 < 0.5:
+            for x in notes:
+                put(x + 12, 0.4)
+        return out
+
+    def big_line(self, scr, text, row, color, shown=10 ** 6, big=False, k=1.0):
+        """가사 한 줄. big=True면 글자 사이를 띄우고 위아래에 가는 선을 그어 '큰 글씨'로 보이게 한다."""
+        disp = " ".join(text) if big else text
+        w = textw(disp)
+        col = 40 - w // 2
+        for ch in disp:
+            if ch == " ":
+                col += 1
+                continue
+            scr.text(col, row, ch, fadebg(color if shown > 0 else gray(45), k))
+            shown -= 1
+            col += cw(ch)
+        if big:
+            for x in range(40 - w // 2 - 2, 40 + w // 2 + 2):
+                scr.px(x, row * 2 - 3, fadebg(gray(110), k))
+                scr.px(x, row * 2 + 4, fadebg(gray(110), k))
+
+    def lyric(self, scr, t):
+        lines = [L for L in self.tl.lines if L["t0"] - 0.3 <= t]
+        if not lines:
+            return
+        L = lines[-1]
+        k = 1.0 if t <= L["end"] + 0.6 else max(0.0, 1 - (t - L["end"] - 0.6) / 0.8)
+        if k > 0:
+            size = L["size"]
+            self.big_line(scr, L["text"][self.lang], 10, gray({"s": 150, "m": 235, "l": 255}[size]),
+                          self.shown(L, t), big=size == "l", k=k)
+        if len(lines) > 1 and t - L["t0"] < 0.8:  # 바로 앞 줄이 위에서 흐려지며 사라짐
+            self.big_line(scr, lines[-2]["text"][self.lang], 7, gray(120), k=0.5 * (1 - (t - L["t0"]) / 0.8))
+
+    def draw(self, scr, t):
+        tl = self.tl
+        sec = tl.section_at(t)
+        name, nb = sec["name"], len(sec["chords"])
+        st = t - sec["t0"]
+        bar_in = int(st // tl.bar)
+        bt = st - bar_in * tl.bar
+        beat_in = min(3, int(bt // tl.beat))
+        bf = (bt - beat_in * tl.beat) / tl.beat
+
+        if t >= tl.length:  # 끝: 마지막 줄만 남았다가 사라진다
+            L = tl.lines[-1]
+            self.big_line(scr, L["text"][self.lang], 10, gray(150), k=max(0.0, 1 - (t - tl.length) / 1.5))
+            return
+
+        if name == "break":
+            if beat_in < 2:  # 연습곡은 계속되지만 가사가 조금씩 깨진다
+                self.header(scr, t)
+                L = [M for M in tl.lines if M["t0"] < sec["t0"]][-1]
+                r = random.Random(int(bt / tl.s16))
+                p = bt / (2 * tl.beat)
+                text = "".join(c if c == " " or r.random() > p else r.choice(GLITCH) for c in L["text"][self.lang])
+                self.big_line(scr, text, 10, gray(200))
+                self.metronome(scr, t, 0.35)
+                self.keyboard(scr, self.lit(t, sec))
+            elif beat_in == 2 and bf < 0.4:  # 틀린 음: 번쩍이고 건반이 전부 빨갛게
+                scr.inverted = bf < 0.12
+                self.keyboard(scr, {m: 1.0 for m in range(60, 84)}, red=True)
+            else:  # 정적 속 메트로놈만
+                self.metronome(scr, t, 1.0)
+            return
+
+        self.header(scr, t)
+        lit = self.lit(t, sec)
+        if name == "intro":
+            k = min(1.0, st / tl.bar)
+            self.big_line(scr, "「" + self.song["title"][self.lang] + "」", 10, WHITE, big=True, k=k)
+            self.big_line(scr, "BONUS", 13, gray(110), k=k)
+            self.metronome(scr, t, 1.0)
+            self.keyboard(scr, lit, k)
+        elif name == "verse":
+            self.lyric(scr, t)
+            self.metronome(scr, t, 0.35)
+            self.keyboard(scr, lit)
+        elif name == "chorus":
+            if bar_in in (0, 4) and beat_in == 0 and bf < 0.1:
+                scr.inverted = True
+            self.lyric(scr, t)
+            self.metronome(scr, t, 0.35)
+            self.ring(scr, t, 1.0, self.acc)
+            self.keyboard(scr, lit)
+        elif name == "outro":
+            p = st / (sec["t1"] - sec["t0"])
+            self.lyric(scr, t)
+            self.metronome(scr, t, 1.0 if bar_in < nb - 1 else max(0.0, 1 - (st - (nb - 1) * tl.bar) / tl.bar))
+            self.ring(scr, t, max(0.0, 1 - 1.5 * p), gray(170))
+            self.keyboard(scr, lit)
 
 
 # ───────────────────────────── 터미널 ─────────────────────────────
@@ -1479,12 +1848,41 @@ class Player:
                 self.proc.kill()
 
 
-def build(lang="ko", vb="auto"):
-    tl = Timeline(SONG)
+SCENES = {"signal": Scene, "lesson": LessonScene}
+
+
+def song_name(song, lang="ko"):
+    t = song["title"]
+    return ("[보너스] " if song.get("bonus") else "") + t["ko"] + " / " + t["ja"]
+
+
+def build(lang="ko", vb="auto", song=0):
+    """song = SONGS 안의 번호 (0부터)."""
+    sd = SONGS[song]
+    tl = Timeline(sd)
     if vb == "auto":
         vb = find_voice()
     mix = render(tl, vb)
-    return tl, mix, Scene(tl, SONG, analyze(mix), lang=lang, defoko=vb is not None)
+    tag = "보너스곡" if sd.get("bonus") else "%d/%d곡" % (song + 1, len(SONGS))
+    return tl, mix, SCENES[tl.style](tl, sd, analyze(mix), lang=lang, defoko=vb is not None, tag=tag)
+
+
+def pick_song(arg):
+    """--song 으로 고른 번호, 없으면 목록을 보여 주고 묻는다 (터미널이 아니면 1번)."""
+    if arg is not None:
+        if not 1 <= arg <= len(SONGS):
+            sys.exit("곡 번호는 1~%d 사이로 골라 주세요." % len(SONGS))
+        return arg - 1
+    print("\n  경계곡 MUSICBOX\n")
+    for i, s in enumerate(SONGS):
+        print("   %d. %s" % (i + 1, song_name(s)))
+    if not sys.stdin.isatty():
+        return 0
+    try:
+        ans = input("\n  번호를 고르세요 (그냥 Enter = 1): ").strip()
+    except EOFError:
+        return 0
+    return int(ans) - 1 if ans.isdigit() and 1 <= int(ans) <= len(SONGS) else 0
 
 
 def main():
@@ -1499,8 +1897,11 @@ def main():
     ap.add_argument("--256", dest="c256", action="store_true", help="256색 모드")
     ap.add_argument("--lang", choices=("ko", "ja"), default="ko", help="화면 가사: ko 한국어 번역 / ja 일본어")
     ap.add_argument("--voice", help="데포코 음원 폴더 또는 zip 경로")
+    ap.add_argument("--song", type=int, help="곡 번호 (1 = 신호 대기, 2 = 보너스곡 자습)")
     args = ap.parse_args()
 
+    song = pick_song(args.song)
+    print("\n  ▶ %s\n" % song_name(SONGS[song]))
     vb = find_voice(args.voice)
     if vb is None:
         print("데포코 음원을 찾지 못해 끝까지 합성 목소리로 부릅니다. (--voice 로 폴더나 zip 경로를 알려 주세요)")
@@ -1508,7 +1909,7 @@ def main():
         print("데포코 음원:", vb.path)
     print("곡을 합성하는 중입니다... (작은 기기에서는 1분 넘게 걸릴 수 있어요)", flush=True)
     t_build = time.time()
-    tl, mix, scene = build(args.lang, vb=vb)
+    tl, mix, scene = build(args.lang, vb=vb, song=song)
     print("완료 (%.1f초)" % (time.time() - t_build), flush=True)
     if args.wav:
         write_wav(args.wav, mix)
