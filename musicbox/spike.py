@@ -16,6 +16,8 @@
 곡 (실행하면 목록이 나오고 번호로 고릅니다):
   1. 신호 대기 / 信号待機
   2. [보너스] 자습 / 自習   — 피아노 연습곡과 메트로놈, 크기가 바뀌는 가사
+  3. [후일담] 그 후의 공원 / その後の公園 — 「ヤツメ穴」에 바치는 후일담 오마주
+     (원곡의 가사·멜로디는 쓰지 않고, 반주를 만드는 방식과 분위기만 따왔습니다)
 
 옵션:
   --song 2         목록 없이 바로 2번 곡
@@ -157,7 +159,64 @@ LESSON = {
     ],
 }
 
-SONGS = [SONG, LESSON]
+# 3번 곡: 「ヤツメ穴」 후일담 오마주. 원곡의 가사·멜로디·리프는 쓰지 않고, 반주를 만드는 방식
+# (박 앞에 당긴 하이햇, 킥 자리만 비운 16분 화음, 옥타브 베이스, 박마다 울렁이는 6옥타브 아르페지오,
+#  반음씩 미끄러지는 화음)만 가져왔다. 이야기와 가사는 새로 쓴 것.
+POND = {
+    "title": {"ko": "그 후의 공원", "ja": "その後の公園"},
+    "style": "pond",
+    "tag": "후일담",
+    "bpm": 132,
+    "accent": (90, 190, 180),
+    "drive": 2.2,  # 원곡처럼 처음부터 끝까지 음량이 고르게 (꽉 누름)
+    "vocal_transpose": -12,
+    "defoko_from": "intro",
+    "form": [
+        ("intro", ["C#m", "D", "C#m", "D"]),
+        ("verse", ["C#m", "D", "C#m", "D", "A", "G#", "C#m", "G#"]),
+        ("pre", ["A", "B", "G#", "G#"]),
+        ("break", ["C#m"]),
+        ("chorus", ["A", "G#", "C#m", "D", "A", "G#", "F#m", "G#"]),
+        ("outro", ["C#m", "D", "C#m", "C#m"]),
+    ],
+    "lines": [
+        ("verse", 0, "ふ た り わ も ど り ま せ ん で し た",
+         "E5:2 E5:2 E5:2 D#5:2 E5:2 G#5:4 F#5:2 E5:2 D5:2 D5:2 C#5:2 D5:2 E5:6",
+         "二人は戻りませんでした", "두 사람은 돌아오지 않았습니다"),
+        ("verse", 2, "こ う え ん の ち ず を み ま し た",
+         "r:2 C#5:2 C#5:2 E5:2 G#5:2 G#5:2 F#5:2 E5:2 F#5:2 E5:2 D5:2 C#5:2 A4:8",
+         "公園の地図を見ました", "공원 지도를 보았습니다"),
+        ("verse", 4, "し ら な い み ち わ か い て な い",
+         "E5:2 E5:2 C#5:2 E5:2 A5:4 G#5:2 E5:2 D#5:2 C5:2 G#4:2 C5:2 D#5:8",
+         "知らない道は描いてない", "모르는 길은 그려져 있지 않았다"),
+        ("verse", 6, "か わ り に い け が ふ え て い た",
+         "C#5:2 C#5:2 E5:2 G#5:2 F#5:2 E5:2 D#5:2 E5:2 D#5:2 C5:2 D#5:2 G#4:10",
+         "代わりに池が増えていた", "대신 연못이 하나 늘어 있었다"),
+        ("pre", 0, "い け の み ず わ ぬ る く て",
+         "r:2 E5:2 E5:2 E5:2 C#5:4 E5:4 D#5:2 E5:2 F#5:4 E5:4 D#5:4",
+         "池の水はぬるくて", "연못 물은 미지근했고"),
+        ("pre", 2, "そ こ で な に か よ ん で い た",
+         "G#5:2 G#5:2 F#5:2 E5:2 D#5:2 C5:2 D#5:4 E5:2 D#5:2 C5:4 G#4:8",
+         "底で何か呼んでいた", "바닥에서 무언가 부르고 있었다"),
+        ("chorus", 0, "へ ん じ を し た ら み ず が ひ い た",
+         "A5:2 A5:2 G#5:2 E5:2 E5:2 C#5:2 E5:4 G#5:2 F#5:2 E5:2 D#5:2 C5:2 D#5:6",
+         "返事をしたら水が引いた", "대답했더니 물이 빠졌다"),
+        ("chorus", 2, "ま る い く ち が あ い て い た",
+         "E5:2 G#5:2 B5:4 G#5:2 E5:2 C#5:4 D5:2 F#5:2 A5:4 F#5:2 D5:6",
+         "丸い口が開いていた", "둥근 입이 벌어져 있었다"),
+        ("chorus", 4, "は が ぐ る り と な ら ん で た",
+         "A5:2 A5:2 G#5:2 E5:2 C#5:2 E5:2 A5:4 G#5:2 D#5:2 C5:4 G#4:8",
+         "歯がぐるりと並んでた", "이빨이 빙 둘러 나 있었다"),
+        ("chorus", 6, "ぶ ら ん こ が ま だ ゆ れ て い た",
+         "F#5:2 F#5:2 A5:2 F#5:2 C#5:2 C#5:2 E5:4 D#5:2 D#5:2 C5:2 D#5:2 G#5:8",
+         "ブランコがまだ揺れていた", "그네가 아직 흔들리고 있었다"),
+        ("outro", 0, "きょ う も こ う え ん わ あ い て ま す",
+         "r:4 E5:2 E5:2 E5:2 E5:2 E5:2 E5:2 D5:2 D5:2 D5:4 E5:2 D5:2 C#5:4 r:4 C#5:16",
+         "今日も公園は開いてます", "오늘도 공원은 열려 있습니다"),
+    ],
+}
+
+SONGS = [SONG, LESSON, POND]
 
 # 코드: (베이스 음, 패드 화음)
 CHORDS = {
@@ -170,6 +229,12 @@ CHORDS = {
     "C": (36, (55, 60, 64, 67)),
     "A": (45, (57, 61, 64, 69)),
     "Gm": (43, (55, 58, 62, 65)),
+    "C#m": (37, (56, 61, 64, 68)),
+    "D": (38, (57, 62, 66, 69)),
+    "G#": (44, (56, 60, 63, 68)),
+    "B": (47, (54, 59, 63, 66)),
+    "F#m": (42, (54, 57, 61, 66)),
+    "E": (40, (56, 59, 64, 68)),
 }
 ARP = (0, 1, 2, 3, 1, 2, 3, 2)  # 오르골 아르페지오 순서
 
@@ -998,16 +1063,129 @@ def post_lesson(tl, mix):
     place(mix, tl.length, tick(True), 0.5)
 
 
+# ── 3번 곡 「그 후의 공원」 악기 ──
+CSM = {1, 3, 4, 6, 8, 9, 11}  # C# 단조 음계 (음이름 번호)
+
+
+def saw_wave(freqs):
+    """모서리를 다듬은 톱니파 (샘플마다 주파수)."""
+    dt = freqs / SR
+    p = np.cumsum(dt) % 1.0
+    return 2 * p - 1 - _blep(p, dt)
+
+
+@functools.lru_cache(maxsize=None)
+def lead(m, dur):
+    """6옥타브의 밝은 톱니파 두 겹 (살짝 어긋나게) — 짧게 끊어 치는 아르페지오용."""
+    n = int(dur * SR)
+    f = hz(m)
+    s = saw_wave(np.full(n, f * 2 ** (8 / 1200))) + saw_wave(np.full(n, f * 2 ** (-8 / 1200)))
+    t = np.arange(n) / SR
+    s = ffilt(s, hi=3800)  # 원곡처럼 1~2kHz에 몰리게: 위쪽은 하이햇 자리로 비워 둔다
+    return fade(s * np.exp(-t * 6), 0.002, 0.01) * 0.14
+
+
+@functools.lru_cache(maxsize=None)
+def pluck_chord(notes, dur):
+    """화음을 톱니파로 짧게 '툭' 치는 소리 (16분음표로 깔기용)."""
+    n = int(dur * SR)
+    t = np.arange(n) / SR
+    s = sum(saw_wave(np.full(n, hz(m))) for m in notes)
+    s = ffilt(s * np.exp(-t * 22), hi=2500)
+    return fade(s, 0.001, 0.01) * 0.08
+
+
+@functools.lru_cache(maxsize=None)
+def frog(pitch=190.0, dur=0.3):
+    """연못 개구리 "개굴": 빠르게 떨리는 낮은 소리."""
+    n = int(dur * SR)
+    t = np.arange(n) / SR
+    buzz = np.clip(np.sin(2 * np.pi * 26 * t) * 3, 0, 1)  # 초당 26번 떨림
+    s = np.sin(2 * np.pi * pitch * t + 2.5 * np.sin(2 * np.pi * pitch * 2.01 * t))
+    env = np.sin(np.pi * t / dur) ** 0.6
+    return ffilt(s * buzz * env, lo=150, hi=1800) * 0.35
+
+
+def lead_bar(ch, seed):
+    """한 마디 16개의 6옥타브 음: 박 첫머리는 화음 음, 나머지는 음계 안에서 가까이 걷다가 가끔 크게 뛴다."""
+    r = random.Random(seed)
+    chord = {m % 12 for m in CHORDS[ch][1]}
+    scale = CSM | chord
+    cur, out = 88, []
+    for i in range(16):
+        pool = [m for m in range(85, 98) if m % 12 in (chord if i % 4 == 0 else scale)]
+        if r.random() < 0.3:
+            cur = r.choice(pool)
+        else:
+            cur = min(pool, key=lambda m: abs(m - cur) + 2.5 * r.random() + (0 if m != cur else 1.5))
+        out.append(cur)
+    return out
+
+
+def arrange_pond(tl, B, kicks):
+    """「그 후의 공원」 반주: 원곡처럼 박 앞 하이햇, 킥 자리만 비운 16분 화음, 옥타브 베이스,
+    박마다 울렁이는 6옥타브 아르페지오 (울렁임은 킥이 없는 인트로에서도 박자대로)."""
+    drums, bassb, padb, keys, fx, chip, ld = (B[k] for k in ("drums", "bass", "pad", "bell", "fx", "chip", "lead"))
+    beat, bar, s16 = tl.beat, tl.bar, tl.s16
+    r = random.Random(7)
+    for sec in tl.sections:
+        name, nb = sec["name"], len(sec["chords"])
+        for b, ch in enumerate(sec["chords"]):
+            T = sec["t0"] + b * bar
+            root, notes = CHORDS[ch]
+            gbar = int(round(T / bar))
+            kicking = name in ("verse", "pre", "break", "chorus") or (name == "outro" and b < 2)
+            for i in range(4):
+                if kicking:
+                    place(drums, T + i * beat, kick(), 0.95)
+                    if i % 2 == 1:
+                        place(drums, T + i * beat, clap(), 0.5)
+                    place(drums, T + i * beat + 3 * s16, hat(40), 0.75)  # 박 바로 앞에 당긴 하이햇
+                kicks.append(T + i * beat)  # 킥이 없어도 박자대로 울렁이게
+            if name == "break":  # 고음이 빠지고 화음이 8분음표 계단으로 끊긴다
+                steps = ("C#m", "D", "E", "D", "C#m", "D", "E", "G#")
+                for i, c in enumerate(steps):
+                    place(padb, T + i * beat / 2, pluck_chord(CHORDS[c][1], beat / 2 * 0.8), 1.6)
+                continue
+            g = 0.9 if name == "intro" else 1.0  # 킥 자리(박 첫 16분)만 비운 16분음표 화음
+            for i in range(16):
+                if i % 4:
+                    place(padb, T + i * s16, pluck_chord(notes, s16 * 0.9), g)
+            if kicking or (name == "intro" and b >= 2):  # 옥타브를 오가는 8분음표 베이스 (배음 적게, 묵직하게)
+                pat = (0, 12, 0, 12, 0, 12, 7, 12) if name == "chorus" else (0, 12, 0, 12, 0, 12, 0, 12)
+                for i, o in enumerate(pat):
+                    place(bassb, T + i * beat / 2, bass(root + o, beat / 2 * 0.9, 0.25), 1.0)
+                place(chip, T, nes_tri(root + 12, bar * 0.95), 0.25)  # 패미컴 삼각파를 바닥에 살짝
+            # 6옥타브 아르페지오 (인트로와 후렴이 가장 크게)
+            lg = {"intro": 1.3, "verse": 0.6, "pre": 0.8, "chorus": 1.0, "outro": 0.8 * (1 - b / nb)}[name]
+            for i, m in enumerate(lead_bar(ch, gbar * 31 + 5)):
+                place(ld, T + i * s16, lead(m, s16 * 0.95), lg)
+            if name == "pre" and b == nb - 1:
+                for i in range(16):
+                    place(drums, T + i * s16, clap(), 0.15 + 0.45 * i / 15)
+                place(fx, T - 3 * bar, riser(4 * bar), 0.8)
+            if name == "chorus" and b in (0, 4):
+                place(fx, T, crash(), 0.6)
+            if name in ("intro", "outro"):  # 연못의 개구리
+                for _ in range(2):
+                    place(fx, T + r.choice(range(16)) * s16, frog(r.choice((170.0, 190.0, 215.0))), 0.7)
+
+
+def post_pond(tl, mix):
+    """「그 후의 공원」 끝: 개구리 한 번."""
+    place(mix, tl.length + 0.2, frog(170.0, 0.4), 0.8)
+
+
 VOCAL_RMS = 0.158  # 데포코 보컬 음량 (소리가 나는 구간의 RMS)
 
 
 def render(tl, vb=None):
     N = int((tl.length + 2.5) * SR)
     # 곡 길이만큼의 버퍼는 메모리를 많이 먹으니 float32로 (512MB 기기에서도 돌아가게)
-    drums, bassb, padb, bellb, voc, fx, chip = (np.zeros(N, np.float32) for _ in range(7))
+    drums, bassb, padb, bellb, voc, fx, chip, lead_b = (np.zeros(N, np.float32) for _ in range(8))
     beat = tl.beat
     kicks = []
-    B = {"drums": drums, "bass": bassb, "pad": padb, "bell": bellb, "fx": fx, "chip": chip}
+    B = {"drums": drums, "bass": bassb, "pad": padb, "bell": bellb, "fx": fx, "chip": chip, "lead": lead_b}
     STYLES[tl.style][0](tl, B, kicks)  # 곡마다 다른 반주
     del B
 
@@ -1060,17 +1238,24 @@ def render(tl, vb=None):
     del bellb
     chip *= 0.6 + 0.4 * sc
     mix += chip  # 패미컴 소리는 "살짝": 인트로는 다른 소리보다 약 10dB, 나머지는 12~16dB 작게
-    del chip, sc
+    del chip
+    if lead_b.any():  # 박마다 크게 울렁이는 고음 (킥에 맞춰 깊게 눌림)
+        lead_b += 0.25 * reverb(lead_b, 1.2)
+        lead_b *= sc * sc
+        mix += lead_b
+    del lead_b, sc
 
     STYLES[tl.style][1](tl, mix)  # 곡마다 다른 브레이크 연출
 
     mix = ffilt(mix, lo=28, hi=9000, order=1)  # 고음을 살짝 깎아 먹먹하게
     mix /= max(1e-9, np.abs(mix).max())
-    mix = np.tanh(1.8 * mix) / np.tanh(1.8)
+    drive = tl.song.get("drive", 1.8)  # 클수록 소리를 더 꽉 눌러 음량이 고르다
+    mix = np.tanh(drive * mix) / np.tanh(drive)
     return (mix * 0.93).astype(np.float32)
 
 
-STYLES = {"signal": (arrange_signal, post_signal), "lesson": (arrange_lesson, post_lesson)}
+STYLES = {"signal": (arrange_signal, post_signal), "lesson": (arrange_lesson, post_lesson),
+          "pond": (arrange_pond, post_pond)}
 
 
 def analyze(mix, fps=60, nb=24):
@@ -1692,6 +1877,131 @@ class LessonScene(Scene):
             self.keyboard(scr, lit)
 
 
+class PondScene(Scene):
+    """3번 곡 「그 후의 공원」 화면: 흔들리는 그네, 연못 → 물이 빠지면 이빨이 도는 둥근 입."""
+
+    PX, PY, RX, RY = 46, 27, 17, 6  # 연못 가운데와 반지름 (도트) — 그네와 안 겹치게 오른쪽으로
+    WATER = (70, 150, 160)
+    MOUTH = (110, 25, 40)
+    TOOTH = (235, 228, 210)
+
+    def swing(self, scr, t, k=1.0, hot=False):
+        c = fadebg((150, 150, 160), k)
+        scr.line(9, 10, 23, 10, c)
+        scr.line(9, 10, 5, 34, c)
+        scr.line(23, 10, 27, 34, c)
+        th = 0.45 * math.sin(2 * math.pi * t / (2 * self.tl.bar))  # 두 마디에 한 번 왕복
+        ends = []
+        for px in (13, 19):
+            ex, ey = round(px + 18 * math.sin(th)), round(10 + 18 * math.cos(th))
+            scr.line(px, 10, ex, ey, fadebg((120, 120, 130), k))
+            ends.append((ex, ey))
+        seat = fadebg(WHITE if hot else shade(self.acc, 0.8), k)
+        scr.line(ends[0][0] - 1, ends[0][1], ends[1][0] + 1, ends[1][1], seat)
+
+    def inside(self, x, y, rx, ry):
+        return ((x - self.PX) / max(rx, 0.5)) ** 2 + ((y - self.PY) / max(ry, 0.5)) ** 2 <= 1.0
+
+    def pond(self, scr, t, lvl, fill=1.0, ripple=True):
+        """연못: 둑(테두리), 흐르는 물결 줄, 박마다 퍼지는 동그라미. fill = 물이 남은 비율."""
+        rx, ry = self.RX, self.RY
+        for i in range(90):
+            a = 2 * math.pi * i / 90
+            scr.px(round(self.PX + (rx + 1) * math.cos(a)), round(self.PY + (ry + 1) * math.sin(a)), gray(80))
+        wrx, wry = rx * fill, ry * fill
+        g16 = int(t / self.tl.s16)
+        for y in range(self.PY - ry, self.PY + ry + 1):
+            for x in range(self.PX - rx, self.PX + rx + 1):
+                if self.inside(x, y, wrx, wry) and (x + y * 3 + g16) % 7 < 3:
+                    scr.px(x, y, fadebg(self.WATER, 0.45 + 0.5 * lvl))
+        if ripple and fill > 0.3:
+            ph = (t / self.tl.beat) % 1
+            rr = 2 + ph * (wrx - 2)
+            for i in range(60):
+                a = 2 * math.pi * i / 60
+                scr.px(round(self.PX + rr * math.cos(a)), round(self.PY + rr * wry / wrx * math.sin(a)),
+                       fadebg((200, 230, 230), 1 - ph))
+
+    def bubbles(self, scr, t):
+        g16 = int(t / self.tl.s16)
+        for j in range(6):
+            r = random.Random((g16 - j) * 7 + 1)
+            x = self.PX + r.randint(-8, 8)
+            scr.px(x, self.PY - 2 - j * 3, fadebg((180, 220, 220), 1 - j / 6))
+
+    def mouth(self, scr, t, R):
+        """칠성장어 입: 둥근 입, 바깥과 안쪽에 반대로 도는 이빨 고리."""
+        if R < 2:
+            return
+        cx, cy = self.PX, self.PY - 4
+        for y in range(cy - R, cy + R + 1):
+            for x in range(cx - R, cx + R + 1):
+                d = math.hypot(x - cx, y - cy)
+                if d <= R:
+                    scr.px(x, y, (200, 120, 130) if d > R - 1 else fadebg(self.MOUTH, 0.4 + 0.6 * d / R))
+        w = 2 * math.pi * t / self.tl.bar  # 한 마디에 한 바퀴
+        for n, rr, sgn in ((14, R - 2, 1), (9, R - 5, -1)):
+            if rr < 1:
+                continue
+            for i in range(n):
+                a = 2 * math.pi * i / n + sgn * w
+                scr.px(round(cx + rr * math.cos(a)), round(cy + rr * math.sin(a)), self.TOOTH)
+        scr.px(cx, cy, (20, 0, 5))
+
+    def draw(self, scr, t):
+        tl = self.tl
+        sec = tl.section_at(t)
+        name, nb = sec["name"], len(sec["chords"])
+        st = t - sec["t0"]
+        bar_in = int(st // tl.bar)
+        bt = st - bar_in * tl.bar
+        beat_in = min(3, int(bt // tl.beat))
+        bf = (bt - beat_in * tl.beat) / tl.beat
+        g16 = int(t // tl.s16)
+        lvl, bands = self.energy(t)
+
+        if t >= tl.length:  # 끝: 마지막 문장만 남는다
+            k = max(0.0, 1 - (t - tl.length) / 1.5)
+            self.karaoke(scr, t, ("outro",))
+            for key, v in list(scr.txt.items()):
+                if v:
+                    scr.txt[key] = (v[0], gray(235 * k))
+            return
+
+        self.header(scr, t)
+        if name == "intro":
+            k = min(1.0, st / tl.bar)
+            self.swing(scr, t, k)
+            self.pond(scr, t, lvl * k, fill=k, ripple=bar_in >= 2)
+        elif name in ("verse", "pre"):
+            self.swing(scr, t)
+            self.pond(scr, t, lvl, ripple=name == "verse")
+            if name == "pre":
+                self.bubbles(scr, t)
+            self.vlyrics(scr, t, ("verse", "pre"))
+        elif name == "break":  # 물이 빠진다
+            self.swing(scr, t)
+            self.pond(scr, t, lvl, fill=max(0.0, 1 - st / (sec["t1"] - sec["t0"])), ripple=False)
+            if beat_in % 2 == 0 and bf < 0.3:
+                scr.inverted = True
+        elif name == "chorus":
+            line10 = any(L["sec"] == "chorus" and L["t0"] <= t <= L["end"] + 0.3 and "ぶ" in L["syls"][0]["ch"]
+                         for L in tl.lines)
+            self.swing(scr, t, hot=line10)
+            self.pond(scr, t, lvl, fill=0.35, ripple=False)
+            self.mouth(scr, t, 9 + (1 if bf < 0.25 else 0))
+            self.vlyrics(scr, t, ("chorus",), cols=(76, 73), colors=(150, 70))
+            self.karaoke(scr, t, ("chorus",))
+        elif name == "outro":
+            p = st / (sec["t1"] - sec["t0"])
+            self.swing(scr, t, max(0.2, 1 - p))
+            self.pond(scr, t, lvl, fill=min(1.0, 0.35 + p * 2), ripple=p > 0.4)
+            self.mouth(scr, t, int(9 * max(0.0, 1 - p * 3)))
+            self.karaoke(scr, t, ("outro",))
+        self.dashes(scr, g16, lvl, dense=name == "chorus")
+        self.gauge(scr, bands, k=1.0 if name != "outro" else max(0.0, 1 - st / (sec["t1"] - sec["t0"])))
+
+
 # ───────────────────────────── 터미널 ─────────────────────────────
 def rgb256(c):
     r, g, b = c
@@ -1848,12 +2158,13 @@ class Player:
                 self.proc.kill()
 
 
-SCENES = {"signal": Scene, "lesson": LessonScene}
+SCENES = {"signal": Scene, "lesson": LessonScene, "pond": PondScene}
 
 
 def song_name(song, lang="ko"):
     t = song["title"]
-    return ("[보너스] " if song.get("bonus") else "") + t["ko"] + " / " + t["ja"]
+    pre = "[보너스] " if song.get("bonus") else ("[%s] " % song["tag"] if song.get("tag") else "")
+    return pre + t["ko"] + " / " + t["ja"]
 
 
 def build(lang="ko", vb="auto", song=0):
@@ -1863,7 +2174,7 @@ def build(lang="ko", vb="auto", song=0):
     if vb == "auto":
         vb = find_voice()
     mix = render(tl, vb)
-    tag = "보너스곡" if sd.get("bonus") else "%d/%d곡" % (song + 1, len(SONGS))
+    tag = "보너스곡" if sd.get("bonus") else sd.get("tag") or "%d/%d곡" % (song + 1, len(SONGS))
     return tl, mix, SCENES[tl.style](tl, sd, analyze(mix), lang=lang, defoko=vb is not None, tag=tag)
 
 
@@ -1897,7 +2208,7 @@ def main():
     ap.add_argument("--256", dest="c256", action="store_true", help="256색 모드")
     ap.add_argument("--lang", choices=("ko", "ja"), default="ko", help="화면 가사: ko 한국어 번역 / ja 일본어")
     ap.add_argument("--voice", help="데포코 음원 폴더 또는 zip 경로")
-    ap.add_argument("--song", type=int, help="곡 번호 (1 = 신호 대기, 2 = 보너스곡 자습)")
+    ap.add_argument("--song", type=int, help="곡 번호 (1 = 신호 대기, 2 = 보너스곡 자습, 3 = 그 후의 공원)")
     args = ap.parse_args()
 
     song = pick_song(args.song)
